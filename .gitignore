@@ -1,0 +1,27 @@
+# Local model routing and local databases
+MODEL_ROUTING.local.md
+*.local.md
+*.db
+*.sqlite
+
+# Orca-generated types and local brainstorming artifacts
+.orca/
+.superpowers/
+
+# Dependencies and generated output
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Local configuration and logs
+.env
+.env.*
+!.env.example
+*.log
+
+# Operating system files
+.DS_Store
+
+# Local reference projects
+/tmp/

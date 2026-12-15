@@ -1,0 +1,145 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "bold-pilot",
+  "name": "Bold Pilot",
+  "version": "0.1.0",
+  "description": "Project agent activity, usage and quota dashboard.",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.259"
+  },
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "dashboard",
+        "title": "Bold Pilot",
+        "icon": "activity",
+        "entry": "src/panel/index.html",
+        "ui": "html"
+      }
+    ],
+    "commands": [
+      {
+        "id": "boldPilot.refresh",
+        "title": "Bold Pilot: Refresh",
+        "when": "global"
+      }
+    ],
+    "events": [
+      {
+        "on": "agent.status.changed"
+      },
+      {
+        "on": "workspace.changed"
+      },
+      {
+        "on": "workspace.created"
+      },
+      {
+        "on": "workspace.removed"
+      }
+    ],
+    "settings": [
+      {
+        "key": "pricingSyncHours",
+        "title": "Live pricing sync interval (hours)",
+        "description": "How often to fetch updated official model input/output/cache pricing online.",
+        "type": "integer",
+        "default": 6,
+        "minimum": 1,
+        "maximum": 24
+      },
+      {
+        "key": "livePollSeconds",
+        "title": "Live transcript refresh interval (seconds)",
+        "description": "How often to tail active agent transcripts for live token and TPS updates.",
+        "type": "integer",
+        "default": 2,
+        "minimum": 1,
+        "maximum": 10
+      },
+      {
+        "key": "dailyBudgetUsd",
+        "title": "Daily spend warning threshold (USD, 0 = off)",
+        "description": "Highlight the status bar in danger tone when today's estimated spend reaches this USD amount.",
+        "type": "number",
+        "default": 0,
+        "minimum": 0,
+        "maximum": 10000
+      },
+      {
+        "key": "quotaAlertPercent",
+        "title": "Quota warning threshold (%, 0 = off)",
+        "description": "Highlight the status bar in warning/danger tone, append a compact quota badge to the status bar when triggered, and sync Quotas dashboard gauge severity thresholds when any provider 5h or weekly quota reaches this percentage.",
+        "type": "integer",
+        "default": 85,
+        "minimum": 0,
+        "maximum": 100
+      },
+      {
+        "key": "enableClaude",
+        "title": "Track Claude Code",
+        "description": "When off, stops reading Claude Code transcripts and settings, clears its cached sessions, and hides it from the UI and Quotas. Shared Orca account list calls discard Claude Code data and are skipped once all quota providers are off.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "enableCodex",
+        "title": "Track Codex",
+        "description": "When off, stops reading Codex transcripts and settings, clears its cached sessions, and hides it from the UI and Quotas. Shared Orca account list calls discard Codex data and are skipped once all quota providers are off.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "enableAntigravity",
+        "title": "Track Antigravity",
+        "description": "When off, stops reading Antigravity transcripts and settings, clears its cached sessions, and hides it from the UI and Quotas. Shared Orca account list calls discard Antigravity data and are skipped once all quota providers are off.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "enableGemini",
+        "title": "Track Gemini CLI",
+        "description": "When off, stops reading Gemini CLI transcripts and settings, clears its cached sessions, and hides it from the UI.",
+        "type": "boolean",
+        "default": true
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "summary",
+        "text": "Bold Pilot",
+        "icon": "zap",
+        "tone": "neutral",
+        "tooltip": "Token usage, live TPS & estimated USD spend",
+        "command": "boldPilot.refresh"
+      }
+    ],
+    "hooks": [
+      {
+        "event": "agent.tool.after"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "history:read"
+    },
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "settings:own"
+    }
+  ]
+}
