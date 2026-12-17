@@ -7,6 +7,7 @@ MODEL_ROUTING.local.md
 # Orca-generated types and local brainstorming artifacts
 .orca/
 .superpowers/
+docs/superpowers/
 
 # Dependencies and generated output
 node_modules/
