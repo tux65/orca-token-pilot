@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/branding/readme-icon-mint.png" width="132" alt="Token Pilot logo">
+  <img src="docs/branding/readme-icon-mint.png" width="180" alt="Token Pilot logo">
 </p>
 
 <h1 align="center">Token <span style="color:#18d99d">Pilot</span></h1>
