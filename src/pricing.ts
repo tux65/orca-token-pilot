@@ -503,7 +503,7 @@ export class PricingEngine {
     try {
       const response = await this.fetchImpl(url, {
         signal: controller.signal,
-        headers: { Accept: 'application/json', 'User-Agent': 'orca-bold-pilot/0.1' }
+        headers: { Accept: 'application/json', 'User-Agent': 'orca-token-pilot/0.1' }
       })
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}`)

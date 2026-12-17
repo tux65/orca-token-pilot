@@ -432,6 +432,7 @@ export interface QuotasSnapshot {
 }
 
 export interface WorkspaceFocusInfo {
+  projectId?: string | null
   id: string | null
   project: string | null
   name: string | null
@@ -493,6 +494,14 @@ declare module 'orca' {
   interface PluginRequests {
     'dashboard.get': {
       input: { forceScan?: boolean; locale?: string }
+      output: DashboardSnapshot
+    }
+    'stats.reset': {
+      input: { projectId: string }
+      output: DashboardSnapshot
+    }
+    'skills.reset': {
+      input: { projectId: string }
       output: DashboardSnapshot
     }
     'agent.livePoll': {

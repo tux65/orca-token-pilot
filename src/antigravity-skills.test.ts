@@ -129,6 +129,43 @@ function insertToolCall(
   )
 }
 
+test('filters late Antigravity calls by reset epoch while keeping another worktree visible', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-skill-reset-'))
+  const dbPath = join(dir, 'agent-session-domain.db')
+  try {
+    const db = openWritableTestDb(dbPath)
+    try {
+      createSchema(db)
+      const cutoff = 1_700_000_000_000
+      insertSession(db, 'first', 'antigravity', 'first-wt', null)
+      insertSession(db, 'second', 'antigravity', 'second-wt', null)
+      for (const [sessionId, callId, observedAt] of [
+        ['first', 'new', cutoff + 1],
+        ['first', 'late', cutoff - 1],
+        ['second', 'other-project', cutoff - 1]
+      ] as const) {
+        insertToolCall(db, {
+          sessionId, callId, observedAt, itemId: `legacy:antigravity:${sessionId}:${callId}`,
+          lifecycleState: 'completed', filePath: '/demo/skills/review/SKILL.md'
+        })
+      }
+      const result = scanAntigravitySkills(dbPath, emptyAntigravitySkillState(cutoff - 10), cutoff + 2, {
+        epochFor: time => time >= cutoff ? cutoff : 0
+      })
+      const restored = parseAntigravitySkillState(JSON.parse(JSON.stringify(result.state)), cutoff)
+      const rows = buildAntigravitySkillRows(restored, [], new Map(), (workspaceId, epoch) =>
+        workspaceId !== 'first-wt' || epoch >= cutoff
+      )
+      assert.equal(rows.find(row => row.workspaceId === 'first-wt')?.count, 1)
+      assert.equal(rows.find(row => row.workspaceId === 'second-wt')?.count, 1)
+    } finally {
+      db.close()
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('counts only completed Antigravity read_file SKILL.md calls at or after cutoff', () => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-skills-'))
   const dbPath = join(dir, 'agent-session-domain.db')

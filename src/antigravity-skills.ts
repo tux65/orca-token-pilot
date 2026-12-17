@@ -48,6 +48,7 @@ export interface AntigravitySkillBucket {
   parentId: string | null
   count: number
   lastObservedAt: number
+  epoch?: number
 }
 
 export interface AntigravitySkillState {
@@ -60,6 +61,7 @@ export interface AntigravitySkillState {
 }
 
 export interface AntigravitySkillScanOptions {
+  epochFor?: (time: number) => number
   maxRowsPerScan?: number
 }
 
@@ -151,6 +153,7 @@ export function parseAntigravitySkillState(raw: unknown, fallbackCutoffMs: numbe
           workerId: typeof b.workerId === 'string' && b.workerId ? b.workerId.slice(0, 120) : null,
           parentId: typeof b.parentId === 'string' && b.parentId ? b.parentId.slice(0, 120) : null,
           count: Math.floor(b.count),
+          epoch: typeof b.epoch === 'number' && Number.isFinite(b.epoch) ? b.epoch : undefined,
           lastObservedAt:
             typeof b.lastObservedAt === 'number' && Number.isFinite(b.lastObservedAt)
               ? b.lastObservedAt
@@ -620,7 +623,9 @@ export function scanAntigravitySkills(
       }
       newObservations.push(obs)
 
-      const bKey = makeBucketKey(c.skill, c.sessionId, workerId)
+      const epoch = options?.epochFor?.(c.observedAt) ?? 0
+      const key = makeBucketKey(c.skill, c.sessionId, workerId)
+      const bKey = epoch ? `${epoch}:${key}` : key
       const existing = baseState.buckets[bKey]
       if (existing) {
         existing.count += 1
@@ -645,6 +650,7 @@ export function scanAntigravitySkills(
           workerId,
           parentId,
           count: 1,
+          epoch,
           lastObservedAt: c.observedAt
         }
       }
@@ -698,11 +704,12 @@ export interface SkillRowSessionMeta {
 export function buildAntigravitySkillRows(
   state: AntigravitySkillState,
   workspaces: readonly SkillRowWorkspaceMeta[],
-  sessionsById: ReadonlyMap<string, SkillRowSessionMeta>
+  sessionsById: ReadonlyMap<string, SkillRowSessionMeta>,
+  include?: (workspaceId: string, epoch: number) => boolean
 ): SkillUsageRow[] {
   const byId = new Map(workspaces.map((w) => [w.id, w]))
   const byPath = new Map(workspaces.map((w) => [w.path, w]))
-  const rows: SkillUsageRow[] = []
+  const rows = new Map<string, SkillUsageRow>()
 
   for (const bucket of Object.values(state.buckets)) {
     const ws =
@@ -715,10 +722,18 @@ export function buildAntigravitySkillRows(
     const worktree =
       resolvedWs?.name ?? (bucket.worktreePath ? path.basename(bucket.worktreePath) : null)
 
-    rows.push({
+    const workspaceId = resolvedWs?.id ?? bucket.workspaceId ?? sessionMeta?.workspaceId ?? ''
+    if (include && !include(workspaceId, bucket.epoch ?? 0)) continue
+    const key = makeBucketKey(bucket.skill, bucket.sessionId, bucket.workerId)
+    const previous = rows.get(key)
+    if (previous) {
+      previous.count += bucket.count
+      continue
+    }
+    rows.set(key, {
       name: bucket.skill,
       agent: 'antigravity',
-      workspaceId: resolvedWs?.id ?? bucket.workspaceId ?? sessionMeta?.workspaceId ?? '',
+      workspaceId,
       count: bucket.count,
       worktree,
       title: bucket.title ?? sessionMeta?.title ?? null,
@@ -728,7 +743,7 @@ export function buildAntigravitySkillRows(
     })
   }
 
-  return rows
+  return [...rows.values()]
 }
 
 export const ANTIGRAVITY_SKILL_STORAGE_KEY = 'antigravitySkills.v1'
@@ -780,14 +795,15 @@ export class AntigravitySkillTracker {
   async scan(
     databasePath: string | null,
     disabled: boolean,
-    now = Date.now()
+    now = Date.now(),
+    epochFor?: (time: number) => number
   ): Promise<void> {
     if (disabled || this.running) return
     this.running = true
     try {
       if (!this.state) await this.init(now)
       const current = this.state ?? emptyAntigravitySkillState(now)
-      const res = scanAntigravitySkills(databasePath, current, now)
+      const res = scanAntigravitySkills(databasePath, current, now, { epochFor })
       this.availability = res.availability
       if (res.changed || !this.persisted) {
         await saveJson(this.storage, this.storageKey, res.state)
@@ -807,10 +823,11 @@ export class AntigravitySkillTracker {
   getRows(
     disabled: boolean,
     workspaces: readonly SkillRowWorkspaceMeta[],
-    sessionsById: ReadonlyMap<string, SkillRowSessionMeta>
+    sessionsById: ReadonlyMap<string, SkillRowSessionMeta>,
+    include?: (workspaceId: string, epoch: number) => boolean
   ): SkillUsageRow[] {
     if (disabled || !this.state) return []
-    return buildAntigravitySkillRows(this.state, workspaces, sessionsById)
+    return buildAntigravitySkillRows(this.state, workspaces, sessionsById, include)
   }
 
   getSourceStatus(disabled: boolean): SkillSourceStatus {

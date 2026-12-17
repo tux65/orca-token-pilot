@@ -116,11 +116,13 @@ function textOf(content: unknown): string | null {
 }
 
 /** Handles one transcript line; never throws. */
-export function processLine(state: HistoryState, line: string, agent: FileRef['agent'], seen: Set<string>, dir = '', fileKey = ''): void {
-  const record = (name: string) => {
+export function processLine(state: HistoryState, line: string, agent: FileRef['agent'], seen: Set<string>, dir = '', fileKey = '', epochFor?: (time: number) => number): void {
+  const record = (name: string, time: number) => {
     if (!fileKey) return
     const calls = (state.calls ??= Object.create(null))
-    const file = (calls[fileKey] ??= Object.create(null))
+    const epoch = epochFor?.(time) ?? 0
+    const key = epoch ? `${epoch}:${fileKey}` : fileKey
+    const file = (calls[key] ??= Object.create(null))
     file[name] = (file[name] ?? 0) + 1
   }
   try {
@@ -130,7 +132,7 @@ export function processLine(state: HistoryState, line: string, agent: FileRef['a
       const ts = /^\{"timestamp":"([^"]+)"/.exec(line)?.[1]
       const call = classify('shell', line.slice(0, 4000), 'codex')
       const time = ts ? Date.parse(ts) : NaN
-      if (call?.bucket === 'skills' && time >= state.from) { add(state.stats, 'skills', call.id, 'codex', time); record(call.id) }
+      if (call?.bucket === 'skills' && time >= state.from) { add(state.stats, 'skills', call.id, 'codex', time); record(call.id, time) }
       return
     }
     const isCommand = line.includes('<command-name>') && line.includes('"type":"user"')
@@ -162,7 +164,7 @@ export function processLine(state: HistoryState, line: string, agent: FileRef['a
         state.seen.push(id)
       }
       add(state.stats, call.bucket, call.id, 'claude', time, 'auto', dir === '' ? undefined : projKey(dir))
-      if (call.bucket === 'skills') record(call.id)
+      if (call.bucket === 'skills') record(call.id, time)
     }
   } catch {
     /* a broken line is skipped */
@@ -214,7 +216,7 @@ async function readFrom(file: FileRef, start: number, onLine: (line: string) => 
 export type Progress = { done: boolean; files: number; total: number; /** New lines were read in this run, so the state has to be saved. */ changed?: boolean }
 
 /** Works through the files within `budgetMs`; call again until `done`. Mutates `state`. Oldest files first, so the newest ids are the ones kept for de-duplication. */
-export async function importHistory(state: HistoryState, home: string, now: number, budgetMs: number, only?: (f: FileRef) => boolean): Promise<Progress> {
+export async function importHistory(state: HistoryState, home: string, now: number, budgetMs: number, only?: (f: FileRef) => boolean, epochFor?: (time: number) => number): Promise<Progress> {
   const files = (await listSessionFiles(home, now)).filter((f) => only === undefined || only(f))
   const deadline = Date.now() + budgetMs
   const seen = new Set(state.seen)
@@ -229,7 +231,7 @@ export async function importHistory(state: HistoryState, home: string, now: numb
   for (const f of todo) {
     if (Date.now() > deadline) break
     try {
-      const r = await readFrom(f, offsetOf(f), (line) => processLine(state, line, f.agent, seen, f.dir, f.path), deadline)
+      const r = await readFrom(f, offsetOf(f), (line) => processLine(state, line, f.agent, seen, f.dir, f.path, epochFor), deadline)
       state.offsets[f.key] = r.offset
       if (!r.complete) break
     } catch {

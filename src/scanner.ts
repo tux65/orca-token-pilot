@@ -396,7 +396,8 @@ function compactTurnForCache(
 
 function buildCompactedTurnsForCache(
   st: SessionTranscriptState,
-  granularity: 'day' | '30m' = 'day'
+  granularity: 'day' | '30m',
+  resetBoundaries: readonly number[]
 ): CachedTurnSummary[] {
   const bucketMap = new Map<
     string,
@@ -428,7 +429,9 @@ function buildCompactedTurnsForCache(
     }
     const hasCost = t.explicitCostUsd !== null && t.explicitCostUsd > 0 ? 1 : 0
     const hasDur = t.durationSec !== null && t.tps !== null && t.tps > 0 ? 1 : 0
-    const bucketKey = `${timeSlotKey}:${t.model || ''}:${hasCost}:${hasDur}`
+    // Preserve reset boundaries when old and new usage share a cached time slot.
+    const resetIndex = resetBoundaries.findIndex(cutoff => t.timestampMs < cutoff)
+    const bucketKey = `${timeSlotKey}:${t.model || ''}:${hasCost}:${hasDur}:${resetIndex}`
     const weight = t.turnCount && t.turnCount > 0 ? t.turnCount : 1
     const prev = bucketMap.get(bucketKey)
     if (!prev) {
@@ -475,7 +478,8 @@ function buildCachedFileSummary(
   keepFullDetail: boolean,
   keepSessionMeta: boolean,
   subagentMetaByFile: Map<string, SubagentMetaStamp | null>,
-  compactionGranularity: 'day' | '30m' = 'day'
+  compactionGranularity: 'day' | '30m' = 'day',
+  resetBoundaries: readonly number[] = []
 ): CachedFileSummary {
   const serializedTurns = keepFullDetail
     ? Array.from(st.turnsByKey.values()).map((t) =>
@@ -498,7 +502,7 @@ function buildCachedFileSummary(
           st.latestModel
         )
       )
-    : buildCompactedTurnsForCache(st, compactionGranularity)
+    : buildCompactedTurnsForCache(st, compactionGranularity, resetBoundaries)
 
   const metaStamp =
     st.agent === 'claude' && st.isSubagent ? subagentMetaByFile.get(filePath) : undefined
@@ -1332,7 +1336,7 @@ export class TranscriptScanner {
     this.dirtyHistoricalCache = true
   }
 
-  consumeHistoricalCacheSnapshot(now = Date.now()): HistoricalCachePayload | null {
+  consumeHistoricalCacheSnapshot(now = Date.now(), resetBoundaries: readonly number[] = []): HistoricalCachePayload | null {
     if (!this.dirtyHistoricalCache) return null
     this.dirtyHistoricalCache = false
 
@@ -1421,7 +1425,8 @@ export class TranscriptScanner {
             false,
             keepSessionMeta,
             this.subagentMetaByFile,
-            '30m'
+            '30m',
+            resetBoundaries
           )
           entryBytes = keyBytes + jsonUtf8Bytes(summary)
         }
@@ -1431,7 +1436,9 @@ export class TranscriptScanner {
           st,
           false,
           keepSessionMeta,
-          this.subagentMetaByFile
+          this.subagentMetaByFile,
+          'day',
+          resetBoundaries
         )
         entryBytes = keyBytes + jsonUtf8Bytes(summary)
       }

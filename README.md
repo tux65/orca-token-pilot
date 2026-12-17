@@ -1,38 +1,69 @@
-# Bold Pilot
+<p align="center">
+  <img src="docs/branding/readme-icon-mint.png" width="132" alt="Token Pilot logo">
+</p>
 
-An Orca Desktop sidebar plugin for monitoring project agent activity, token usage, estimated cost, skill usage, and account-wide quotas.
+<h1 align="center">Token Pilot</h1>
 
-## Features
+<p align="center"><strong>See what your agents use and what it costs, right inside Orca.</strong></p>
 
-- **Live:** Real-time token throughput (`tok/s`), active/standby agents, nested subagents, and session drill-down views.
-- **Stats:** Today, week, and month breakdowns by agent, model, and worktree, including token mix and estimated USD spend.
-- **Quotas:** Account-wide 5-hour and weekly quota gauges for Codex, Antigravity, and Claude via `orca account list --json`.
-- **Skills:** Tracks skill invocations across Codex, Claude Code, and Antigravity (read-only from Orca's local session database and tool hooks).
-- **Status Bar:** Compact summary of today's spend, live throughput, and optional budget/quota warning thresholds.
-- **Model Routing & Settings (Preview):** Text size controls in Settings and example layouts for future model routing features.
+<p align="center">
+  Orca Desktop <strong>1.4.274+</strong> · <a href="LICENSE">MIT license</a>
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#dashboard">Dashboard</a> ·
+  <a href="#permissions-and-data">Permissions</a> ·
+  <a href="#develop">Develop</a>
+</p>
+
+<p align="center">
+  <img src="docs/images/showcase/live.png" width="830" alt="Live token throughput, estimated cost, and agents grouped by worktree">
+</p>
 
 ## Install
 
-_Coming soon._
+Open a terminal in your local Token Pilot checkout and run:
 
-## Privacy and access
+```sh
+orca plugin install .
+```
 
-Bold Pilot runs under Orca's `trusted-worker` execution profile and requests the following capabilities in [orca-plugin.json](orca-plugin.json):
+Review the access Orca displays and run the approval command it prints. Open **Token Pilot** in Orca’s right sidebar, or run:
 
-- **`workspace:read`**: Reads project/workspace names, branches, paths, terminals, and live agent status to group activity by project and worktree.
-- **`agent:read`**: Subscribes to agent status change events (`agent.status.changed`) for real-time updates in the Live tab and status bar.
-- **`history:read`**: Reads local session metadata and token usage from supported agent history files (Claude Code, Codex, Gemini CLI, and Antigravity) and Orca's local databases (`agent-session-domain.db`, `orchestration.db`) strictly read-only to compute usage, skill counts, and parent–child relationships. Conversation contents are never logged or exported.
-- **`storage:own`**: Caches scanned session summaries, pricing tables, quota snapshots, and skill counters inside the plugin's own storage folder.
-- **`settings:own`**: Reads and applies the plugin's own configuration (refresh intervals, budget/quota alert thresholds, and per-agent tracking toggles).
+```sh
+orca plugin open local.token-pilot --panel dashboard
+```
 
-**Network & External Calls:**
-- Fetches public model pricing tables from OpenRouter and `models.dev`.
-- Runs `orca account list --json` locally to display account quotas.
+## Dashboard
 
-## Development
+- **Live:** Follow tokens per second, active and recent agents grouped by worktree, and session details.
+- **Stats:** See daily, weekly, and monthly token usage and estimated cost by agent, model, or worktree.
+- **Quotas:** Switch between used and remaining capacity for available Codex, Claude Code, and Antigravity quota windows.
+- **Skills:** See skill invocations with worktree and task details where available. Use **View all** for the full list.
+- **Settings:** Choose Orca, Dark, or Light and adjust text size. Reset project statistics and skill counters separately.
+- **Status bar:** See the active project, daily usage, estimated cost, and quota warnings.
 
-Requires Orca `>=1.4.259`:
+![Quota dashboard showing Used and Remaining as complementary percentages, with provider reset windows](docs/images/showcase/quotas.png)
 
-- `orca plugin dev watch .` — load the plugin in development mode
-- `orca plugin test .` — run plugin tests
-- `orca plugin validate .` — validate the manifest and plugin structure
+![Skills dashboard showing invocation counts, worktree details, and View all](docs/images/showcase/skills.png)
+
+*The images use sample project and account data.*
+
+## Permissions and data
+
+![Token Pilot’s five permissions and why they are needed, plus local data and pricing details](docs/images/showcase/permissions.png)
+
+[Click for permission details and data handling](docs/permissions.md).
+
+### Coverage
+
+Usage depends on the records each provider exposes. Token and cost estimates use supported local Codex, Claude Code, Antigravity, and Gemini CLI sessions. Skill counts cover observable Codex, Claude Code, and Antigravity activity with project attribution. Provider quotas are account-wide, and cost estimates depend on available pricing.
+
+## Develop
+
+```sh
+orca plugin dev watch .
+orca plugin test .
+orca plugin validate .
+```

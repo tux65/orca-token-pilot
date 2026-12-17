@@ -836,8 +836,32 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   const quotas = new QuotaEngine(customQuotaEngineOptionsForTests ?? undefined)
   const scanner = new TranscriptScanner()
 
+  async function loadProjectCutoffs(key: string): Promise<Map<string, number>> {
+    const cutoffs = new Map<string, number>()
+    const saved = await orca.storage.get(key)
+    if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+      for (const [projectId, cutoff] of Object.entries(saved)) {
+        if (typeof cutoff === 'number' && Number.isFinite(cutoff) && cutoff > 0) cutoffs.set(projectId, cutoff)
+      }
+    }
+    return cutoffs
+  }
+  const resetKey = 'skillProjectCutoffs.v1'
+  const statsResetKey = 'statsProjectCutoffs.v1'
+  const skillCutoffs = await loadProjectCutoffs(resetKey)
+  const statsCutoffs = await loadProjectCutoffs(statsResetKey)
+  let resettingStats = false
+  // Aggregate between reset boundaries using source timestamps, including late arrivals.
+  function skillEpoch(time: number): number {
+    let epoch = 0
+    for (const cutoff of skillCutoffs.values()) {
+      if (time >= cutoff && cutoff > epoch) epoch = cutoff
+    }
+    return epoch
+  }
+  let resetInProgress = false
   const skillKey = 'skillUsage.v1'
-  type SkillRow = { name: string; agent: string; workspaceId: string; count: number }
+  type SkillRow = { name: string; agent: string; workspaceId: string; count: number; epoch?: number }
   let skillRows: SkillRow[] = []
   try {
     const stored = await orca.storage.get(skillKey)
@@ -863,9 +887,11 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       }
     }
     if (!name || name.length > 120) return
-    const row = skillRows.find(r => r.name === name && r.agent === event.agent && r.workspaceId === event.workspaceId)
+    const epoch = skillEpoch(Date.now())
+    const agent = event.agent.slice(0, 80)
+    const row = skillRows.find(r => r.name === name && r.agent === agent && r.workspaceId === event.workspaceId && (r.epoch ?? 0) === epoch)
     if (row) row.count++
-    else skillRows.push({ name, agent: event.agent.slice(0, 80), workspaceId: event.workspaceId, count: 1 })
+    else skillRows.push({ name, agent, workspaceId: event.workspaceId, count: 1, epoch })
     const copy = skillRows.map(r => ({ ...r }))
     skillSave = skillSave.then(() => orca.storage.set(skillKey, copy)).catch(() => { orca.log('Could not save skill usage') })
   }))
@@ -889,14 +915,15 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     if (skillHistoryRunning) return
     skillHistoryRunning = true
     try {
-      const progress = await importHistory(skillHistory, scanner.getHomeDir(), Date.now(), 2000)
+      const progress = await importHistory(skillHistory, scanner.getHomeDir(), Date.now(), 2000, undefined, skillEpoch)
       if (progress.changed) await saveJson(orca.storage, historyKey, skillHistory)
     } catch { orca.log('Could not scan skill history') }
     try {
       await agSkillTracker.scan(
         defaultAntigravityDbPath(scanner.getOrcaAppDirs()),
         disabledAgents.has('antigravity'),
-        Date.now()
+        Date.now(),
+        skillEpoch
       )
     } catch { orca.log('Could not scan Antigravity skill history') }
     finally { skillHistoryRunning = false }
@@ -947,6 +974,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     focusedBranch: null,
     focusedPath: null,
     knownWorkspaces: [],
+    statsCutoffs,
     liveAgents: [],
     botByWorkspacePath,
     homeDir: scanner.getHomeDir(),
@@ -1098,8 +1126,12 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
   async function refreshWorkspaces(): Promise<void> {
     if (stopped || !orca.host.has('workspace.list')) return
-    const result = await orca.host.call('workspace.list', { includeStatus: true })
+    const [result, projects] = await Promise.all([
+      orca.host.call('workspace.list', { includeStatus: true }),
+      orca.host.has('project.list') ? orca.host.call('project.list', {}).catch(() => null) : null
+    ])
     if (stopped) return
+    const projectNames = new Map(projects?.projects.map(project => [project.id, project.name]))
     const next = new Map(result.truncated ? workspaceListCache.map((w) => [w.id, w]) : [])
     for (const w of result.workspaces) {
       next.set(w.id, {
@@ -1108,7 +1140,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
         name: w.name,
         branch: w.branch,
         path: w.path,
-        project: w.project || path.basename(w.path),
+        project: (w.projectId ? projectNames.get(w.projectId) : null) || w.project || '',
         hostId: w.hostId,
         mayRunAgents: Boolean(w.status && (
           w.status.terminalCount > 0 ||
@@ -1455,7 +1487,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   let histPersistChain: Promise<void> = Promise.resolve()
   const histPersister = createHistoricalCachePersister({
     hasDirty: () => scanner.hasDirtyHistoricalCache(),
-    consumeSnapshot: (now) => scanner.consumeHistoricalCacheSnapshot(now),
+    consumeSnapshot: (now) => scanner.consumeHistoricalCacheSnapshot(now, [...statsCutoffs.values()].sort((a, b) => a - b)),
     markDirty: () => scanner.markHistoricalCacheDirty(),
     writeStorage: async (payload) => {
       await orca.storage.set(
@@ -1484,6 +1516,15 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
   async function updateStatusBar(snap: DashboardSnapshot): Promise<void> {
     if (stopped || !orca.host.has('statusBar.update')) return
+    if (snap.workspace.id !== (runtime.focusedId ?? null)) return
+    const project = snap.workspace.project
+    if (!project) {
+      await orca.host.call('statusBar.update', {
+        id: 'summary', text: 'Token Pilot', icon: 'activity', tone: 'neutral',
+        tooltip: 'Select a project to see its usage', visible: true
+      })
+      return
+    }
     const quotaAlert = evaluateStatusBarQuotaAlert(snap.quotas, quotaAlertPercent)
     const msg = getMessages(currentLocale)
     const dayTokens = snap.periods.worktree.day.tokens
@@ -1493,13 +1534,13 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     const costStr = formatCostDisplay(dayTokens)
     const costTip = getCostDisplayTooltip(dayTokens, msg)
     const tpsPart = tpsVal > 0 ? `${tpsVal.toFixed(1)} t/s  ·  ` : ''
-    const text = `${tpsPart}${tokStr} tokens  ·  ${costStr}${quotaAlert.suffix}`
+    const text = `${project}  ·  ${tpsPart}${tokStr} tokens  ·  ${costStr}${quotaAlert.suffix}`
 
     const activeModels = snap.live.agents
       .slice(0, 3)
       .map((a) => `${a.providerLabel} ${a.modelLabel} (${msg.states[a.state]})`)
       .join(' | ')
-    const tooltipLines = [`${msg.appTitle} — ${msg.tabs.day}: ${tokStr} tok · ${costStr}`]
+    const tooltipLines = [`${msg.appTitle} · ${project} — ${msg.tabs.day}: ${tokStr} tok · ${costStr}`]
     if (costTip) tooltipLines.push(costTip)
     if (activeModels) tooltipLines.push(activeModels)
     if (quotaAlert.summaryParts.length > 0) {
@@ -1509,21 +1550,16 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
     const budgetExceeded =
       dailyBudgetUsd > 0 && !dayTokens.costUnavailable && dayTokens.costUsd >= dailyBudgetUsd
-    const tone: 'neutral' | 'accent' | 'warning' | 'danger' =
-      budgetExceeded || quotaAlert.severity === 'crit'
-        ? 'danger'
-        : quotaAlert.severity === 'warn'
-          ? 'warning'
-          : anyWorking
-            ? 'accent'
-            : 'neutral'
+    const icon = budgetExceeded || quotaAlert.severity === 'crit'
+      ? 'error'
+      : quotaAlert.severity === 'warn' ? 'warning' : anyWorking ? 'zap' : 'activity'
 
     try {
       await orca.host.call('statusBar.update', {
         id: 'summary',
         text,
-        icon: anyWorking ? 'zap' : 'activity',
-        tone,
+        icon,
+        tone: 'neutral',
         tooltip,
         visible: true
       })
@@ -1569,15 +1605,47 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       }
     }
     const agDisabled = disabledAgents.has('antigravity')
+    const workspaces = [...(runtime.knownWorkspaces ?? [])].sort((a, b) => b.path.length - a.path.length)
+    const projectWorkspaces = workspaces.filter(workspace => snap.workspace.projectId
+      ? workspace.projectId === snap.workspace.projectId
+      : workspace.id === snap.workspace.id)
+    const workspaceById = new Map(projectWorkspaces.map(workspace => [workspace.id, workspace]))
+    const cutoff = skillCutoffs.get(snap.workspace.projectId ?? '') ?? 0
+    const include = (workspaceId: string, epoch: number) => workspaceById.has(workspaceId) && epoch >= cutoff
+    const transcriptCalls = new Map<string, Map<string, number>>()
+    for (const [key, calls] of Object.entries(skillHistory.calls ?? {})) {
+      const match = /^(\d+):/.exec(key)
+      if (Number(match?.[1] ?? 0) < cutoff) continue
+      const file = match ? key.slice(match[0].length) : key
+      const totals = transcriptCalls.get(file) ?? new Map<string, number>()
+      for (const [name, count] of Object.entries(calls)) totals.set(name, (totals.get(name) ?? 0) + count)
+      transcriptCalls.set(file, totals)
+    }
+    const hookRows = new Map<string, SkillRow>()
+    for (const row of skillRows) {
+      if (!include(row.workspaceId, row.epoch ?? 0)) continue
+      const key = JSON.stringify([row.workspaceId, row.agent, row.name])
+      const previous = hookRows.get(key)
+      if (previous) previous.count += row.count
+      else hookRows.set(key, { ...row })
+    }
     snap.skillUsage = [
-      ...skillRows.filter(row => row.workspaceId === snap.workspace.id).map(row => ({ ...row, worktree: snap.workspace.name, title: null })),
-      ...Object.entries(skillHistory.calls ?? {}).flatMap(([file, calls]) => {
+      ...[...hookRows.values()].map(({ name, agent, workspaceId, count }) => ({
+        name, agent, workspaceId, count, worktree: workspaceById.get(workspaceId)?.name
+      })),
+      ...[...transcriptCalls].flatMap(([file, calls]) => {
         const session = sessionByFile.get(file)
-        const item = session && sessionItems.find(row => row.sessionId === session.sessionId && row.agent === session.agent)
-        const workspace = session?.cwd && runtime.knownWorkspaces?.find(w => session.cwd === w.path || session.cwd?.startsWith(w.path + '/'))
-        return Object.entries(calls).map(([name, count]) => ({ name, count, agent: session?.agent ?? (file.includes('/.claude/') ? 'claude' : 'codex'), workspaceId: workspace?.id ?? '', worktree: item?.workspaceName ?? workspace?.name ?? null, title: item?.title ?? session?.titleHint ?? null }))
+        if (!session) return []
+        const cwd = session.cwd
+        const workspace = cwd && workspaces.find(w => cwd === w.path || cwd.startsWith(w.path + '/'))
+        if (!workspace || !workspaceById.has(workspace.id)) return []
+        const item = sessionItems.find(row => row.sessionId === session.sessionId && row.agent === session.agent)
+        return [...calls].map(([name, count]) => ({
+          name, count, agent: session.agent, workspaceId: workspace.id,
+          worktree: workspace.name, title: item?.title ?? session.titleHint ?? null
+        }))
       }),
-      ...agSkillTracker.getRows(agDisabled, workspaceListCache.filter(isLocalWorkspace), agSessionMeta)
+      ...agSkillTracker.getRows(agDisabled, workspaceListCache.filter(isLocalWorkspace), agSessionMeta, include)
     ]
     snap.skillSources = [agSkillTracker.getSourceStatus(agDisabled)]
     snap.quotas = {
@@ -1891,6 +1959,50 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     })
   )
 
+  function isFocusedProject(projectId: string): boolean {
+    const focusedWorkspace = runtime.knownWorkspaces?.find(workspace => workspace.id === runtime.focusedId)
+      ?? runtime.knownWorkspaces?.find(workspace => workspace.path === runtime.focusedPath)
+    return Boolean(projectId && projectId === focusedWorkspace?.projectId)
+  }
+
+  disposables.push(
+    orca.panels.handle('stats.reset', async ({ projectId }) => {
+      if (!isFocusedProject(projectId) || resettingStats) {
+        throw new Error('The active project could not be reset')
+      }
+      resettingStats = true
+      try {
+        const cutoff = Math.max(Date.now(), statsCutoffs.get(projectId) ?? 0)
+        await orca.storage.set(statsResetKey, { ...Object.fromEntries(statsCutoffs), [projectId]: cutoff })
+        statsCutoffs.set(projectId, cutoff)
+      } finally {
+        resettingStats = false
+      }
+      return publishSnapshot(false)
+    })
+  )
+
+  disposables.push(
+    orca.panels.handle('skills.reset', async ({ projectId }) => {
+      if (!isFocusedProject(projectId) || resetInProgress) {
+        throw new Error('The active project could not be reset')
+      }
+      resetInProgress = true
+      const previous = skillCutoffs.get(projectId)
+      skillCutoffs.set(projectId, Math.max(Date.now(), (previous ?? 0) + 1))
+      try {
+        await orca.storage.set(resetKey, Object.fromEntries(skillCutoffs))
+      } catch (error) {
+        if (previous === undefined) skillCutoffs.delete(projectId)
+        else skillCutoffs.set(projectId, previous)
+        throw error
+      } finally {
+        resetInProgress = false
+      }
+      return publishSnapshot(false)
+    })
+  )
+
   disposables.push(
     orca.panels.handle('quotas.refresh', async () => {
       await refreshQuotasAndPersist(true)
@@ -1965,12 +2077,12 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
   // Register Command Palette / Status Bar click command
   disposables.push(
-    orca.commands.register('boldPilot.refresh', async () => {
+    orca.commands.register('tokenPilot.refresh', async () => {
       await Promise.allSettled([syncPricingAndPersist(), refreshQuotasAndPersist(true)])
       const snap = await computeAndPublish(true)
       const dayTok = formatTokens(snap.periods.worktree.day.tokens.total)
       const dayCost = formatCostDisplay(snap.periods.worktree.day.tokens)
-      return `Bold Pilot refreshed — Today: ${dayTok} tokens (${dayCost}), Live TPS: ${snap.live.tps.liveTps.toFixed(1)} tok/s`
+      return `Token Pilot refreshed — Today: ${dayTok} tokens (${dayCost}), Live TPS: ${snap.live.tps.liveTps.toFixed(1)} tok/s`
     })
   )
 

@@ -2,13 +2,13 @@
   "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
   "manifestVersion": 2,
   "execution": "trusted-worker",
-  "id": "bold-pilot",
-  "name": "Bold Pilot",
+  "id": "token-pilot",
+  "name": "Token Pilot",
   "version": "0.1.0",
   "description": "Project agent activity, usage and quota dashboard.",
   "license": "MIT",
   "engines": {
-    "orca": ">=1.4.259"
+    "orca": ">=1.4.274"
   },
   "pluginApi": 1,
   "main": "src/worker.ts",
@@ -16,16 +16,20 @@
     "panels": [
       {
         "id": "dashboard",
-        "title": "Bold Pilot",
-        "icon": "activity",
+        "title": "Token Pilot",
+        "icon": {
+          "path": "M12 2.75 A9.25 9.25 0 1 1 12 21.25 A9.25 9.25 0 1 1 12 2.75 Z M16.5 7.5 L13.8 13.8 L7.5 16.5 L10.2 10.2 Z M10.2 10.2 L13.8 13.8",
+          "viewBox": "0 0 24 24",
+          "mode": "stroke"
+        },
         "entry": "src/panel/index.html",
         "ui": "html"
       }
     ],
     "commands": [
       {
-        "id": "boldPilot.refresh",
-        "title": "Bold Pilot: Refresh",
+        "id": "tokenPilot.refresh",
+        "title": "Token Pilot: Refresh",
         "when": "global"
       }
     ],
@@ -112,11 +116,11 @@
     "statusBarItems": [
       {
         "id": "summary",
-        "text": "Bold Pilot",
+        "text": "Token Pilot",
         "icon": "zap",
         "tone": "neutral",
         "tooltip": "Token usage, live TPS & estimated USD spend",
-        "command": "boldPilot.refresh"
+        "command": "tokenPilot.refresh"
       }
     ],
     "hooks": [

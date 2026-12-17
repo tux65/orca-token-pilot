@@ -4,7 +4,7 @@ import { classifyQuotaSeverity } from '../protocol'
 import { PROVIDER_LOGO_DATA } from './provider-logos'
 import { buildLiveWorkspaceGroups, type LiveTreeNode } from './live-tree'
 
-type Tab = 'live' | 'routing' | 'stats' | 'quotas' | 'skills' | 'settings'
+type Tab = 'live' | 'stats' | 'quotas' | 'skills' | 'settings'
 type Period = 'day' | 'week' | 'month'
 const root = document.getElementById('app')!
 let tab: Tab = 'live'
@@ -13,13 +13,31 @@ let breakdown: 'agent' | 'model' | 'worktree' = 'agent'
 let snapshot: DashboardSnapshot | null = null
 let failure = ''
 let refreshing = false
+type QuotaDisplay = 'used' | 'remaining'
+let quotaDisplay: QuotaDisplay = 'used'
+try {
+  if (localStorage.getItem('token-pilot-quota-display') === 'remaining') quotaDisplay = 'remaining'
+} catch {}
 let quotaRefreshState: 'idle' | 'loading' | 'success' | 'error' = 'idle'
 let quotaRefreshTimer: ReturnType<typeof setTimeout> | null = null
 let selectedAgentKey: string | null = null
 let detailAgent: LiveAgentCard | null = null
 let animateTab = false
+type Theme = 'orca' | 'dark' | 'light'
+const themes: [Theme, string][] = [['orca', 'Orca'], ['dark', 'Dark'], ['light', 'Light']]
+let theme: Theme = 'orca'
+let allSkills = false
+type ResetKind = 'skills' | 'stats'
+let confirmReset: ResetKind | null = null
+let resetting: ResetKind | null = null
+let resetMessage: { kind: ResetKind; text: string } | null = null
 let fontLevel = 0
-try { fontLevel = Math.min(2, Math.max(0, Number(localStorage.getItem('bold-pilot-font-level') ?? localStorage.getItem('agent-observatory-font-level')) || 0)) } catch {}
+try {
+  const savedTheme = localStorage.getItem('token-pilot-theme')
+  theme = themes.find(([id]) => id === savedTheme)?.[0] ?? 'orca'
+} catch {}
+try { fontLevel = Math.min(2, Math.max(0, Number(localStorage.getItem('token-pilot-font-level') ?? localStorage.getItem('agent-observatory-font-level')) || 0)) } catch {}
+const closedSkills = new Set<string>()
 const closedGroups = new Set<string>()
 const openDoneGroups = new Set<string>()
 const closedSubagents = new Set<string>()
@@ -106,9 +124,40 @@ function stats(p: PeriodSummary): string {
   const rows = breakdown==='agent' ? p.byAgent.map(a=>({label:a.providerLabel,provider:a.agent,detail:a.topModel,tokens:a.tokens,share:a.sharePercent})) : breakdown==='model' ? (p.byModel || []).map(a=>({label:a.modelLabel,provider:a.agent,detail:a.providerLabel,tokens:a.tokens,share:a.sharePercent})) : (p.byProject || []).map(a=>({label:a.label,provider:'',detail:'Worktree',tokens:a.tokens,share:a.sharePercent}))
   return `<div class="stats-nav" role="group" aria-label="Time period">${(['day','week','month'] as Period[]).map(k=>`<button data-period="${k}" class="${period===k?'active':''}" aria-pressed="${period===k}">${{day:'Today',week:'Week',month:'Month'}[k]}</button>`).join('')}</div><div class="summary"><div class="metric"><small>Total tokens</small><strong class="purple mono">${num(p.tokens.total)}</strong></div><div class="metric"><small>Estimated cost</small><strong class="gold mono">${cost(p.tokens)}</strong></div><div class="metric"><small>Average speed</small><strong class="mono">${p.tps.avgTps.toFixed(1)}</strong><small>tok/s</small></div></div><div class="card"><span class="label">Tokens over time</span><div class="bargraph">${p.buckets.map(b=>`<span title="${esc(b.label)}: ${num(b.totalTokens)}" style="height:${Math.max(1,b.totalTokens/max*100)}%"></span>`).join('')}</div><div class="row tiny muted"><span>${esc(p.buckets[0]?.label || '')}</span><span>${esc(p.buckets.at(-1)?.label || '')}</span></div></div><div class="card"><span class="label">Token mix</span><div class="stats-mix"><i style="flex:${p.tokens.input}"></i><i style="flex:${p.tokens.cacheRead+p.tokens.cacheWrite}"></i><i style="flex:${p.tokens.output+p.tokens.reasoning}"></i></div><div class="detail">Input ${num(p.tokens.input)} · Cache ${num(p.tokens.cacheRead+p.tokens.cacheWrite)} · Output ${num(p.tokens.output+p.tokens.reasoning)}</div></div><div class="stats-breakdown-head"><span class="label">Usage breakdown</span><div class="stats-nav stats-subnav">${(['agent','model','worktree'] as const).map(k=>`<button data-breakdown="${k}" class="${breakdown===k?'active':''}" aria-pressed="${breakdown===k}">${k[0].toUpperCase()+k.slice(1)}</button>`).join('')}</div></div>${rows.filter(a=>a.tokens.total>0).map(a=>`<div class="card stats-provider-row" style="--row-color:${a.provider ? agentColor(a.provider) : 'var(--muted)'}"><div class="row"><b>${a.provider ? icon(a.provider) : '⌁'} ${esc(a.label)}</b><span class="gold mono">${cost(a.tokens)}</span></div><div class="track"><span style="width:${Math.min(100,a.share)}%"></span></div><div class="row tiny muted"><span>${esc(a.detail)}</span><span>${num(a.tokens.total)} · ${a.share.toFixed(0)}%</span></div></div>`).join('') || '<p class="empty">No usage in this period.</p>'}<p class="note tiny">Costs are estimates. * indicates partially unpriced usage.</p>`
 }
-function windowView(label: string, w: QuotaWindow | null, alertPercent?: number): string {const severity=w?classifyQuotaSeverity(w.usedPercent,alertPercent):'unavailable';return `<div class="quota-window quota-${severity}"><div class="row"><span class="quota-window-title">${esc(label)}</span><strong class="quota-value mono">${w ? `${w.usedPercent.toFixed(0)}%` : '—'}</strong></div><div class="track"><span style="width:${w ? Math.max(0,Math.min(100,w.usedPercent)) : 0}%"></span></div><span class="tiny muted">${w ? text(w.resetDescription || (w.resetsAt ? new Date(w.resetsAt).toLocaleString() : null)) : 'Unavailable'}</span></div>`}
-function quotas(s: DashboardSnapshot): string {const q=s.quotas;return `<div class="row"><span class="label">Connected accounts</span><button class="refresh refresh-${quotaRefreshState}" data-action="refresh" ${quotaRefreshState==='loading'?'disabled':''} aria-live="polite"><span class="refresh-icon">${quotaRefreshState==='success'?'✓':'↻'}</span> ${quotaRefreshState==='loading'?'Refreshing':quotaRefreshState==='success'?'Updated':quotaRefreshState==='error'?'Retry':'Refresh'}</button></div>${q?.providers.map(p=>`<div class="card quota-provider quota-${esc(p.provider)}"><div class="row"><b>${icon(p.provider)} ${esc(p.label)}</b><span class="tiny muted">${esc(p.status)}</span></div><p class="tiny muted">${text(p.accountEmail)} · ${text(p.authKind)}</p>${p.pools.length ? p.pools.map(pool=>`<p class="label">${esc(pool.label)}</p><div class="row">${windowView('5-hour window',pool.session,q.alertPercent)}${windowView('Weekly',pool.weekly,q.alertPercent)}</div>`).join('') : `<div class="row">${windowView('5-hour window',p.session,q.alertPercent)}${windowView('Weekly',p.weekly,q.alertPercent)}</div>`}</div>`).join('') || '<p class="empty">Quota information is unavailable.</p>'}`}
-function routingPreview(): string {return `<div class="row"><span class="label">Model routing</span><span class="tag tiny">Preview</span></div><p class="note">Example layout · Routing is not active.</p><div class="group"><div class="card" style="border:0;margin:0"><div class="row"><b>Refine worker cards</b><span class="tiny muted">Worker</span></div><p class="muted tiny">⌁ Example worktree</p><p><span class="tag">UI refinement</span> &nbsp; <span class="tag">Claude · Sonnet</span> &nbsp; <span class="tag">High</span></p><details class="routing-rationale"><summary class="label">Routing rationale</summary><p class="note tiny">Example: The task was classified as UI refinement. The model and effort were selected according to the category rule.</p></details></div></div><p class="note tiny">Future idea: create a category from similar tasks.</p>`}
+function windowView(label: string, window: QuotaWindow | null, alertPercent?: number): string {
+  const used = window ? Math.round(Math.max(0, Math.min(100, window.usedPercent))) : null
+  const display = used === null ? null : quotaDisplay === 'remaining' ? 100 - used : used
+  const severity = window ? classifyQuotaSeverity(window.usedPercent, alertPercent) : 'unavailable'
+  const reset = window?.resetDescription || (window?.resetsAt ? new Date(window.resetsAt).toLocaleString() : null)
+  return `<div class="quota-window quota-${severity}">
+    <div class="row"><span class="quota-window-title">${esc(label)}</span><strong class="quota-value mono">${display === null ? '—' : `${display}%`}</strong></div>
+    <div class="track"><span style="width:${display ?? 0}%"></span></div>
+    <span class="tiny muted">${text(reset)}</span>
+  </div>`
+}
+function quotas(s: DashboardSnapshot): string {
+  const q = s.quotas
+  const refreshLabel = { idle: 'Refresh', loading: 'Refreshing', success: 'Updated', error: 'Retry' }[quotaRefreshState]
+  const windows = (session: QuotaWindow | null, weekly: QuotaWindow | null) =>
+    `<div class="row">${windowView('5-hour window', session, q?.alertPercent)}${windowView('Weekly', weekly, q?.alertPercent)}</div>`
+  return `<div class="row quota-heading">
+    <span class="label">Connected accounts</span>
+    <div class="quota-controls">
+      <select class="quota-display" data-quota-display aria-label="Quota display">
+        <option value="used" ${quotaDisplay === 'used' ? 'selected' : ''}>Used</option>
+        <option value="remaining" ${quotaDisplay === 'remaining' ? 'selected' : ''}>Remaining</option>
+      </select>
+      <button class="refresh refresh-${quotaRefreshState}" data-action="refresh" ${quotaRefreshState === 'loading' ? 'disabled' : ''} aria-live="polite">
+        <span class="refresh-icon">${quotaRefreshState === 'success' ? '✓' : '↻'}</span> ${refreshLabel}
+      </button>
+    </div>
+  </div>${q?.providers.map(p => `<div class="card quota-provider quota-${esc(p.provider)}">
+    <div class="row"><b>${icon(p.provider)} ${esc(p.label)}</b><span class="tiny muted">${esc(p.status)}</span></div>
+    <p class="tiny muted">${text(p.accountEmail)} · ${text(p.authKind)}</p>
+    ${p.pools.length ? p.pools.map(pool => `<p class="label">${esc(pool.label)}</p>${windows(pool.session, pool.weekly)}`).join('')
+      : windows(p.session, p.weekly)}
+  </div>`).join('') || '<p class="empty">Quota information is unavailable.</p>'}`
+}
 function skillsView(s: DashboardSnapshot): string {
   const rows = s.skillUsage ?? []
   const names = [...new Set(rows.map(r => r.name))].sort()
@@ -119,10 +168,10 @@ function skillsView(s: DashboardSnapshot): string {
     : agSource?.status === 'partial'
       ? `<p class="note tiny">Antigravity skill tracking has partial coverage (${esc(agSource.reason || 'partial data')}).</p>`
       : ''
-  const groups = names.map(name => {
+  const groups = (allSkills ? names : names.slice(0, 4)).map(name => {
     const matches = rows.filter(r => r.name === name)
     const total = matches.reduce((n,r)=>n+r.count,0)
-    return `<details class="group" open><summary><span class="purple">◇ ${esc(name)}</span> <span class="muted tiny">· ${total} uses</span></summary>${matches.map(r => {
+    return `<details class="group" data-skill="${esc(name)}" ${closedSkills.has(name) ? '' : 'open'}><summary><span class="purple skill-name">◇ ${esc(name)}</span><span class="skill-use-count"><strong class="mono">${total}</strong> <small>${total === 1 ? 'use' : 'uses'}</small></span></summary>${matches.map(r => {
       const wt = r.worktree || 'Worktree unavailable'
       const workerText = r.agent === 'antigravity'
         ? ` · ${r.worker ? `Worker ${r.worker}` : 'Worker unavailable'}${r.parentSessionId ? ` · Parent ${r.parentSessionId}` : ''}`
@@ -130,9 +179,31 @@ function skillsView(s: DashboardSnapshot): string {
       return `<div class="agent"><div class="agent-line"><span class="agent-name">${esc(r.title || r.agent)}</span><span class="tiny muted">${r.count} uses</span></div><div class="agent-line"><span class="agent-model">${icon(r.agent)} ${esc(r.agent)}</span></div><div class="agent-line"><span class="agent-path tiny muted">${text(wt + workerText)}</span></div></div>`
     }).join('')}</details>`
   }).join('')
-  return `<div class="label">Skills & agents</div><div class="summary"><div class="metric"><small>Unique skills</small><strong class="purple mono">${num(names.length)}</strong></div><div class="metric"><small>Invocations</small><strong class="green mono">${num(totalInvocations)}</strong></div></div><p class="note tiny">Worktree and task details are shown when available.</p>${sourceNote}${groups || '<p class="empty">No skill usage observed yet.</p>'}`
+  return `${allSkills ? '<button class="back" data-skills-page="summary">← Skills</button><div class="label">All skills</div>' : '<div class="label">Skills & agents</div>'}<div class="summary"><div class="metric"><small>Unique skills</small><strong class="purple mono">${num(names.length)}</strong></div><div class="metric"><small>Invocations</small><strong class="skill-invocations mono">${num(totalInvocations)}</strong></div></div><p class="note tiny">Worktree and task details are shown when available.</p>${sourceNote}${groups || '<p class="empty">No skill usage observed yet.</p>'}${!allSkills && names.length > 4 ? '<button class="panel-button" data-skills-page="all">View all</button>' : ''}`
 }
-function settingsPreview(): string {return `<div class="row"><span class="label">Project settings</span><span class="tag tiny">Preview</span></div><p class="note">Routing preferences will be available when routing is implemented.</p><div class="card font-setting"><div class="row"><div><b>Text size</b><div class="tiny muted">Applies to this panel</div></div><div class="font-controls"><button data-font="down" aria-label="Decrease text size" ${fontLevel===0?'disabled':''}>−</button><span>${fontLevel+1} / 3</span><button data-font="up" aria-label="Increase text size" ${fontLevel===2?'disabled':''}>+</button></div></div></div><div class="label">Category defaults</div>${[['UI refinement','Claude','Sonnet','High'],['Debugging','Claude','Sonnet','High'],['Bug fix','Codex','GPT','High'],['Text update','Gemini','Flash','Low']].map(([category,provider,model,effort])=>`<div class="card"><h3>${category}</h3><div class="row tiny muted"><span>Provider</span><span>Model</span><span>Effort</span></div><div class="row" style="margin-top:8px"><span class="tag">${provider}</span><span class="tag">${model}</span><span class="tag">${effort}</span></div></div>`).join('')}`}
+function settingsResetCard(kind: ResetKind): string {
+  const skill = kind === 'skills'
+  const title = skill ? 'Skill usage' : 'Project statistics'
+  const action = skill ? 'Reset' : 'Reset Stats'
+  const label = skill ? 'Reset skill usage' : 'Reset Stats'
+  const description = skill ? 'entire skill list and all invocation counters' : 'token, cost, and session statistics'
+  const future = skill ? 'Only new invocations will count after the reset.' : 'Only new usage will count after the reset.'
+  const confirming = confirmReset === kind
+  return `<div class="card">
+    <div class="row"><b>${title}</b><button class="panel-button" data-reset-kind="${kind}" data-reset-action="show" ${!snapshot?.workspace.projectId || confirmReset || resetting ? 'disabled' : ''}>${action}</button></div>
+    ${confirming ? `<p class="note">Clear the ${description} for <b>${esc(snapshot?.workspace.project)}</b>? ${future}</p>
+      <div class="font-controls"><button class="panel-button" data-reset-kind="${kind}" data-reset-action="confirm">${label}</button><button class="panel-button" data-reset-kind="${kind}" data-reset-action="cancel">Cancel</button></div>` : ''}
+    <div role="status">${resetting === kind || resetMessage?.kind === kind
+      ? `<p class="note tiny">${resetting === kind ? 'Resetting…' : esc(resetMessage?.text)}</p>` : ''}</div>
+  </div>`
+}
+function settingsView(): string {
+  return `<div class="label">Panel settings</div>
+    <div class="card font-setting"><div class="row"><div><b>Text size</b><div class="tiny muted">Applies to this panel</div></div><div class="font-controls"><button data-font="down" aria-label="Decrease text size" ${fontLevel===0?'disabled':''}>−</button><span>${fontLevel+1} / 3</span><button data-font="up" aria-label="Increase text size" ${fontLevel===2?'disabled':''}>+</button></div></div></div>
+    <div class="card"><label class="row"><b>Theme</b><select class="panel-button" data-theme-picker>${themes.map(([id,label]) => `<option value="${id}" ${theme === id ? 'selected' : ''}>${label}</option>`).join('')}</select></label></div>
+    ${settingsResetCard('stats')}
+    ${settingsResetCard('skills')}`
+}
 function collectLiveLayout(): Map<string, number> {
   const positions = new Map<string, number>()
   root.querySelectorAll<HTMLElement>('.agent-open[data-agent]').forEach(btn => {
@@ -206,13 +277,12 @@ function animateLiveLayout(prev: Map<string, number>): void {
 }
 
 function render(): void {
-  const tabs: [Tab,string][] = [['live','Live'],['routing','Model Routing'],['stats','Stats'],['quotas','Quotas'],['skills','Skills'],['settings','Settings']]
+  const tabs: [Tab,string][] = [['live','Live'],['stats','Stats'],['quotas','Quotas'],['skills','Skills'],['settings','Settings']]
   let body = '<p class="empty">Loading…</p>'
-  if(failure&&!snapshot) body=`<p class="empty">Unable to load data: ${esc(failure)}</p>`
+  if(tab==='settings') body=settingsView()
+  else if(failure&&!snapshot) body=`<p class="empty">Unable to load data: ${esc(failure)}</p>`
   else if (snapshot) {
     if(tab==='quotas') body=quotas(snapshot)
-    else if(tab==='routing') body=routingPreview()
-    else if(tab==='settings') body=settingsPreview()
     else if(tab==='skills') body=skillsView(snapshot)
     else if(!snapshot.workspace.project) body='<p class="empty">Select a project to see its agents and usage.</p>'
     else if(tab==='live') body=selectedAgentKey ? (detailAgent ? detail(detailAgent) : '<p class="empty">Agent details are unavailable.</p>') : live(snapshot)
@@ -222,23 +292,89 @@ function render(): void {
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   const isLiveList = tab === 'live' && !selectedAgentKey
   const prevPositions = isLiveList && !reduceMotion ? collectLiveLayout() : new Map<string, number>()
-  root.innerHTML=`<header><strong>Bold Pilot</strong><small>◈ ${text(snapshot?.workspace.project)} · Project</small></header><nav aria-label="Dashboard sections">${tabs.map(([id,label])=>`<button data-tab="${id}" class="${tab===id?'active':''}" ${tab===id?'aria-current="page"':''}>${label}</button>`).join('')}</nav><section class="tab-${tab} ${animateTab?'tab-enter':''}">${body}</section>`
+  root.innerHTML=`<header><strong>Token Pilot</strong><small>◈ ${text(snapshot?.workspace.project)} · Project</small></header><nav aria-label="Dashboard sections">${tabs.map(([id,label])=>`<button data-tab="${id}" class="${tab===id?'active':''}" ${tab===id?'aria-current="page"':''}>${label}</button>`).join('')}</nav><section class="tab-${tab} ${animateTab?'tab-enter':''}">${body}</section>`
   if (prevPositions.size > 0 && isLiveList && !reduceMotion) animateLiveLayout(prevPositions)
   animateTab = false
 }
-root.addEventListener('toggle', event=>{const el=event.target as HTMLDetailsElement;if(!el.isConnected)return;if(el.matches('details[data-group]')){const key=el.dataset.group!;if(el.open)closedGroups.delete(key);else closedGroups.add(key)}else if(el.matches('details[data-done]')){const key=el.dataset.done!;if(el.open)openDoneGroups.add(key);else openDoneGroups.delete(key)}else if(el.matches('details[data-subagents]')){const key=el.dataset.subagents!;if(el.open)closedSubagents.delete(key);else closedSubagents.add(key)}},true)
-root.addEventListener('click', async event => {const target=event.target as HTMLElement;const tabButton=target.closest<HTMLElement>('[data-tab]');const periodButton=target.closest<HTMLElement>('[data-period]');const breakdownButton=target.closest<HTMLElement>('[data-breakdown]');const agentButton=target.closest<HTMLElement>('[data-agent]');const fontButton=target.closest<HTMLElement>('[data-font]');const summary=target.closest<HTMLElement>('details.group > summary, details.done-group > summary, details.subagent-group > summary');if(summary){const details=summary.parentElement as HTMLDetailsElement;if(details.open&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches){event.preventDefault();details.classList.add('closing');window.setTimeout(()=>{if(details.isConnected){details.open=false;details.classList.remove('closing')}},160)}return}if(fontButton){fontLevel=Math.min(2,Math.max(0,fontLevel+(fontButton.dataset.font==='up'?1:-1)));try{localStorage.setItem('bold-pilot-font-level',String(fontLevel))}catch{}applyFontSize();render()}else if(tabButton){const next=tabButton.dataset.tab as Tab;animateTab=tab!==next;tab=next;selectedAgentKey=null;detailAgent=null;render()}else if(agentButton){selectedAgentKey=agentButton.dataset.agent!;detailAgent=[...(snapshot?.live.agents || []),...(snapshot?.live.subagents || [])].find(a=>a.sessionKey===selectedAgentKey) || null;render();void pollDetail()}else if(target.closest('[data-back]')){selectedAgentKey=null;detailAgent=null;render()}else if(periodButton){period=periodButton.dataset.period as Period;render()}else if(breakdownButton){breakdown=breakdownButton.dataset.breakdown as typeof breakdown;render()}else if(target.closest('[data-action="refresh"]')){if(quotaRefreshState==='loading')return;if(quotaRefreshTimer)clearTimeout(quotaRefreshTimer);quotaRefreshState='loading';render();try{const result=await window.orca.plugin.request('quotas.refresh',{});if(snapshot)snapshot={...snapshot,quotas:result};quotaRefreshState=result.source==='error'||Boolean(result.lastError)?'error':'success'}catch(e){failure=String(e);quotaRefreshState='error'}render();quotaRefreshTimer=setTimeout(()=>{quotaRefreshState='idle';if(tab==='quotas')render()},3000)}})
+root.addEventListener('toggle', event=>{const el=event.target as HTMLDetailsElement;if(!el.isConnected)return;if(el.dataset.skill){if(el.open)closedSkills.delete(el.dataset.skill);else closedSkills.add(el.dataset.skill)}else if(el.matches('details[data-group]')){const key=el.dataset.group!;if(el.open)closedGroups.delete(key);else closedGroups.add(key)}else if(el.matches('details[data-done]')){const key=el.dataset.done!;if(el.open)openDoneGroups.add(key);else openDoneGroups.delete(key)}else if(el.matches('details[data-subagents]')){const key=el.dataset.subagents!;if(el.open)closedSubagents.delete(key);else closedSubagents.add(key)}},true)
+root.addEventListener('click', async event => {const target=event.target as HTMLElement;const tabButton=target.closest<HTMLElement>('[data-tab]');const periodButton=target.closest<HTMLElement>('[data-period]');const breakdownButton=target.closest<HTMLElement>('[data-breakdown]');const agentButton=target.closest<HTMLElement>('[data-agent]');const fontButton=target.closest<HTMLElement>('[data-font]');const summary=target.closest<HTMLElement>('details.group > summary, details.done-group > summary, details.subagent-group > summary');if(summary){const details=summary.parentElement as HTMLDetailsElement;if(details.open&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches){event.preventDefault();details.classList.add('closing');window.setTimeout(()=>{if(details.isConnected){details.open=false;details.classList.remove('closing')}},160)}return}if(fontButton){fontLevel=Math.min(2,Math.max(0,fontLevel+(fontButton.dataset.font==='up'?1:-1)));try{localStorage.setItem('token-pilot-font-level',String(fontLevel))}catch{}applyFontSize();render()}else if(tabButton){const next=tabButton.dataset.tab as Tab;animateTab=tab!==next;tab=next;allSkills=false;confirmReset=null;selectedAgentKey=null;detailAgent=null;render()}else if(agentButton){selectedAgentKey=agentButton.dataset.agent!;detailAgent=[...(snapshot?.live.agents || []),...(snapshot?.live.subagents || [])].find(a=>a.sessionKey===selectedAgentKey) || null;render();void pollDetail()}else if(target.closest('[data-back]')){selectedAgentKey=null;detailAgent=null;render()}else if(periodButton){period=periodButton.dataset.period as Period;render()}else if(breakdownButton){breakdown=breakdownButton.dataset.breakdown as typeof breakdown;render()}else if(target.closest('[data-action="refresh"]')){if(quotaRefreshState==='loading')return;if(quotaRefreshTimer)clearTimeout(quotaRefreshTimer);quotaRefreshState='loading';render();try{const result=await window.orca.plugin.request('quotas.refresh',{});if(snapshot)snapshot={...snapshot,quotas:result};quotaRefreshState=result.source==='error'||Boolean(result.lastError)?'error':'success'}catch(e){failure=String(e);quotaRefreshState='error'}render();quotaRefreshTimer=setTimeout(()=>{quotaRefreshState='idle';if(tab==='quotas')render()},3000)}})
+root.addEventListener('change', event => {
+  const picker = event.target as HTMLSelectElement
+  if (picker.matches('[data-quota-display]')) {
+    if (picker.value !== 'used' && picker.value !== 'remaining') return
+    quotaDisplay = picker.value
+    try { localStorage.setItem('token-pilot-quota-display', quotaDisplay) } catch {}
+    render()
+    root.querySelector<HTMLSelectElement>('[data-quota-display]')?.focus()
+    return
+  }
+  if (!picker.matches('[data-theme-picker]')) return
+  const next = themes.find(([id]) => id === picker.value)?.[0]
+  if (!next) return
+  theme = next
+  document.documentElement.dataset.theme = theme
+  try { localStorage.setItem('token-pilot-theme', theme) } catch {}
+})
+root.addEventListener('click', async event => {
+  const target = event.target as HTMLElement
+  const page = target.closest<HTMLElement>('[data-skills-page]')?.dataset.skillsPage
+  if (page) {
+    allSkills = page === 'all'
+    animateTab = true
+    render()
+    root.querySelector<HTMLElement>('[data-skills-page]')?.focus()
+    return
+  }
+  const button = target.closest<HTMLElement>('[data-reset-action]')
+  const kind = button?.dataset.resetKind
+  const action = button?.dataset.resetAction
+  const projectId = snapshot?.workspace.projectId
+  if ((kind !== 'skills' && kind !== 'stats') || !projectId || resetting) return
+  if (action === 'confirm' && confirmReset === kind) {
+    confirmReset = null
+    resetting = kind
+    selectedAgentKey = null
+    detailAgent = null
+    render()
+    const label = kind === 'skills' ? 'Skill usage' : 'Project statistics'
+    try {
+      const request = kind === 'skills' ? 'skills.reset' : 'stats.reset'
+      acceptSnapshot(await window.orca.plugin.request(request, { projectId }))
+      if (snapshot?.workspace.projectId === projectId) {
+        if (kind === 'skills') closedSkills.clear()
+        resetMessage = { kind, text: `${label} reset.` }
+      }
+    } catch {
+      if (snapshot?.workspace.projectId === projectId) {
+        resetMessage = { kind, text: `Could not reset ${label.toLowerCase()}. Try again.` }
+      }
+    } finally { resetting = null }
+  } else {
+    confirmReset = action === 'show' ? kind : null
+    resetMessage = null
+  }
+  render()
+  root.querySelector<HTMLElement>(`[data-reset-kind="${kind}"][data-reset-action="${confirmReset ? 'cancel' : 'show'}"]`)?.focus()
+})
 function acceptSnapshot(next: DashboardSnapshot): void {
   if (snapshot && next.generatedAt < snapshot.generatedAt) return
-  const projectChanged = snapshot?.workspace.id !== next.workspace.id
+  const projectChanged = snapshot?.workspace.projectId !== next.workspace.projectId
+  const workspaceChanged = snapshot?.workspace.id !== next.workspace.id
+  const quotasChanged = tab === 'quotas' && (!snapshot || quotas(snapshot) !== quotas(next))
+  const skillsChanged = tab === 'skills' && (
+    JSON.stringify(snapshot?.skillUsage) !== JSON.stringify(next.skillUsage) ||
+    JSON.stringify(snapshot?.skillSources) !== JSON.stringify(next.skillSources)
+  )
   snapshot = next
   failure = ''
-  if (projectChanged) { closedGroups.clear(); openDoneGroups.clear(); closedSubagents.clear(); selectedAgentKey=null; detailAgent=null }
-  if (projectChanged || tab === 'live' || tab === 'stats' || tab === 'quotas' || tab === 'skills') render()
+  if (projectChanged) { closedSkills.clear(); allSkills=false; confirmReset=null; resetMessage=null }
+  if (workspaceChanged) { closedGroups.clear(); openDoneGroups.clear(); closedSubagents.clear(); selectedAgentKey=null; detailAgent=null }
+  if (projectChanged || workspaceChanged || tab === 'live' || tab === 'stats' || quotasChanged || skillsChanged) render()
 }
 async function refresh(): Promise<void> {if(refreshing)return;refreshing=true;try{acceptSnapshot(await window.orca.plugin.request('dashboard.get',{forceScan:false,locale:'en'}))}catch(e){failure=String(e);if(!snapshot)render()}finally{refreshing=false}}
 window.orca.plugin.on('dashboard.updated', acceptSnapshot)
 let detailPolling=false
 async function pollDetail():Promise<void>{if(!selectedAgentKey||detailPolling)return;const key=selectedAgentKey;detailPolling=true;try{const result=await window.orca.plugin.request('agent.livePoll',{sessionKey:key});if(selectedAgentKey===key&&result.agent){detailAgent=result.agent;if(tab==='live')render()}}catch{/* Keep the last available snapshot. */}finally{detailPolling=false}}
 function applyFontSize(){document.documentElement.style.setProperty('--font-scale',String([1,1.12,1.24][fontLevel]))}
+document.documentElement.dataset.theme = theme
 applyFontSize();render();void refresh();setInterval(()=>{if(!document.hidden)void refresh()},3000);setInterval(()=>{if(!document.hidden)void pollDetail()},1000)

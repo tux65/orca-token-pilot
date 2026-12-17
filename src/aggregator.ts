@@ -67,6 +67,7 @@ export interface WorkspaceRuntimeContext {
   focusedBranch: string | null
   focusedPath: string | null
   knownWorkspaces?: KnownOrcaWorkspace[]
+  statsCutoffs?: ReadonlyMap<string, number>
   liveAgents: OrcaLiveAgentInfo[]
   /** Cached local workspace path -> Orcabot name (or null manual sentinel) mapping populated asynchronously. */
   botByWorkspacePath?: ReadonlyMap<string, string | null>
@@ -760,6 +761,7 @@ function mergeProvenanceSignals(
 
 interface EnrichedSession {
   state: SessionTranscriptState
+  usageTurns: ReadonlyMap<string, ParsedTurnUsage>
   mergedOrcaObserved?: boolean
   mergedProvenanceSignals?: SessionProvenanceSignals
   isSubagent: boolean
@@ -1071,6 +1073,7 @@ function enrichSessions(
     liveAgents?: readonly OrcaLiveAgentInfo[]
     homeDir?: string
     orcaAppDirs?: readonly string[]
+    statsCutoffs?: ReadonlyMap<string, number>
   }
 ): EnrichedSession[] {
   const effectiveHome = runtimeContext?.homeDir || process.env.AGENT_OBSERVATORY_HOME_DIR || os.homedir()
@@ -1144,9 +1147,23 @@ function enrichSessions(
       st.latestModel ||
       journal.cliConfiguredModels?.[st.agent] ||
       DEFAULT_MODEL_DISPLAY[st.agent]
-    const summary = computeTurnSummary(st.agent, st.turnsByKey.values(), pricing, fallbackModel)
+    const originalSummary = computeTurnSummary(st.agent, st.turnsByKey.values(), pricing, fallbackModel)
+    if (originalSummary.tokens.total <= 0 && !jMeta) continue
 
-    if (summary.tokens.total <= 0 && !jMeta) continue
+    let usageTurns: ReadonlyMap<string, ParsedTurnUsage> = st.turnsByKey
+    let summary = originalSummary
+    if (runtimeContext?.statsCutoffs?.size && workspacePath) {
+      const sessionPath = normalizeFsPath(workspacePath)
+      const workspace = indexedWorkspaces.find(w => isSameOrChildWorktreePath(sessionPath, w.normPath))
+      const cutoff = workspace?.projectId && runtimeContext.statsCutoffs.get(workspace.projectId)
+      if (cutoff) {
+        const turnsByKey = new Map([...st.turnsByKey].filter(([, turn]) => turn.timestampMs >= cutoff))
+        if (turnsByKey.size !== st.turnsByKey.size) {
+          usageTurns = turnsByKey
+          summary = computeTurnSummary(st.agent, turnsByKey.values(), pricing, fallbackModel)
+        }
+      }
+    }
 
     const agSummary =
       st.agent === 'antigravity' ? journal.antigravitySummaries?.get(st.sessionId) : undefined
@@ -1177,11 +1194,12 @@ function enrichSessions(
     // Prefer Orca's journal model when present, otherwise use the session's latest active model
     // so mid-session `/model` switches are reflected immediately instead of sticking to an earlier
     // higher-token model (`summary.topModel`).
-    const modelLabel = jMeta?.model || st.latestModel || summary.topModel || fallbackModel
+    const modelLabel = jMeta?.model || st.latestModel || originalSummary.topModel || fallbackModel
     const providerLabel = providerLabelForAgent(st.agent, modelLabel)
 
     out.push({
       state: st,
+      usageTurns,
       mergedOrcaObserved,
       mergedProvenanceSignals: mergedSignals,
       isSubagent,
@@ -1425,7 +1443,7 @@ function aggregatePeriod(
     const botKey = botIsManual ? '__manual__' : cleanBotName.toLowerCase()
     const botLabel = cleanBotName ?? 'Manual workspace'
 
-    for (const turn of session.state.turnsByKey.values()) {
+    for (const turn of session.usageTurns.values()) {
       const ts = turn.timestampMs
       if (ts >= prevStartMs && ts < prevEndMs) {
         prevTotalTokens += turn.total
@@ -1875,7 +1893,8 @@ export function buildDashboardSnapshot(
       botByWorkspacePath: runtime.botByWorkspacePath,
       liveAgents: runtime.liveAgents,
       homeDir: runtime.homeDir,
-      orcaAppDirs: runtime.orcaAppDirs
+      orcaAppDirs: runtime.orcaAppDirs,
+      statsCutoffs: runtime.statsCutoffs
     }
   )
   const userSessions = enrichedAll.filter((s) => !s.isSubagent)
@@ -2183,6 +2202,7 @@ export function buildDashboardSnapshot(
     workspace: {
       id: matchedFocusedWs?.id ?? runtime.focusedId ?? null,
       project: effectiveProject,
+      projectId: projectId ?? null,
       name: effectiveName,
       branch: effectiveBranch,
       path: effectivePathNorm ?? runtime.focusedPath
@@ -2661,7 +2681,7 @@ function buildLiveAgentCards(params: {
         resolvedState = 'waiting'
       }
       const io = compute60sIoSeries(
-        matchedSession.state.turnsByKey.values(),
+        matchedSession.usageTurns.values(),
         isWorking,
         now
       )
@@ -2786,7 +2806,7 @@ function buildLiveAgentCards(params: {
     if (hasActiveChild) {
       state = 'waiting'
     }
-    const io = compute60sIoSeries(s.state.turnsByKey.values(), isWorking, now)
+    const io = compute60sIoSeries(s.usageTurns.values(), isWorking, now)
     const backgroundTasks = state !== 'done' && activeBgTasks.length > 0 ? activeBgTasks : undefined
     const cardParentKey = parentSessionKey(s.state.agent, s.state.parentSessionId)
     cards.push({
@@ -2904,7 +2924,8 @@ export function pollSingleLiveAgent(
       botByWorkspacePath: runtime.botByWorkspacePath,
       liveAgents: runtime.liveAgents,
       homeDir: runtime.homeDir,
-      orcaAppDirs: runtime.orcaAppDirs
+      orcaAppDirs: runtime.orcaAppDirs,
+      statsCutoffs: runtime.statsCutoffs
     }
   )
   const focusedPathNorm = normalizeFsPath(runtime.focusedPath)
@@ -2950,7 +2971,7 @@ export function pollSingleLiveAgent(
     state = 'waiting'
   }
   const io = compute60sIoSeries(
-    fallback.state.turnsByKey.values(),
+    fallback.usageTurns.values(),
     isWorking,
     now
   )

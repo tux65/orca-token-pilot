@@ -152,7 +152,7 @@ export interface UiMessages {
 
 const MESSAGES: Record<SupportedLocale, UiMessages> = {
   'zh-TW': {
-    appTitle: 'Bold Pilot',
+    appTitle: 'Token Pilot',
     tabs: {
       live: '即時監控',
       sessions: '當前 Worktree 對話',
@@ -350,7 +350,7 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     }
   },
   'zh-CN': {
-    appTitle: 'Bold Pilot',
+    appTitle: 'Token Pilot',
     tabs: {
       live: '实时监控',
       sessions: '当前 Worktree 对话',
@@ -548,7 +548,7 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     }
   },
   en: {
-    appTitle: 'Bold Pilot',
+    appTitle: 'Token Pilot',
     tabs: {
       live: 'Live Monitor',
       sessions: 'Worktree Conversations',
@@ -746,7 +746,7 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     }
   },
   ja: {
-    appTitle: 'Bold Pilot',
+    appTitle: 'Token Pilot',
     tabs: {
       live: 'ライブ監視',
       sessions: '会話セッション',
@@ -944,7 +944,7 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     }
   },
   ko: {
-    appTitle: 'Bold Pilot',
+    appTitle: 'Token Pilot',
     tabs: {
       live: '실시간 모니터',
       sessions: '워크트리 대화',
@@ -1142,7 +1142,7 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     }
   },
   cs: {
-    appTitle: 'Bold Pilot',
+    appTitle: 'Token Pilot',
     tabs: {
       live: 'Živý přehled',
       sessions: 'Konverzace worktree',

@@ -76,6 +76,32 @@ test('is incremental, waits for a complete last line and honours "from"', async 
   }
 })
 
+test('uses invocation time for skill reset epochs even when old lines arrive later', async () => {
+  const h = await home()
+  try {
+    const dir = join(h, '.claude', 'projects', 'p1')
+    await mkdir(dir, { recursive: true })
+    const file = join(dir, 'a.jsonl')
+    const cutoff = Date.now()
+    const invoke = (id: string, time: number) => line({
+      type: 'assistant',
+      timestamp: new Date(time).toISOString(),
+      message: { content: [{ type: 'tool_use', id, name: 'Skill', input: { skill: 'review' } }] }
+    })
+    await writeFile(file, invoke('original', cutoff - 2))
+    const state = emptyHistory()
+    await importHistory(state, h, cutoff, 5000)
+
+    await appendFile(file, invoke('late', cutoff - 1) + invoke('new', cutoff + 1))
+    const restored = parseHistory(JSON.parse(JSON.stringify(state)))
+    await importHistory(restored, h, cutoff + 1, 5000, undefined, time => time >= cutoff ? cutoff : 0)
+    assert.equal(restored.calls?.[file]?.review, 2)
+    assert.equal(restored.calls?.[`${cutoff}:${file}`]?.review, 1)
+  } finally {
+    await rm(h, { recursive: true, force: true })
+  }
+})
+
 test('imports Codex rollouts: only real tool calls that read a SKILL.md', async () => {
   const h = await home()
   try {
