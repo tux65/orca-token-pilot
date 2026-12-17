@@ -2,7 +2,7 @@
   <img src="docs/branding/readme-icon-mint.png" width="132" alt="Token Pilot logo">
 </p>
 
-<h1 align="center">Token Pilot</h1>
+<h1 align="center">Token <span style="color:#18d99d">Pilot</span></h1>
 
 <p align="center"><strong>See what your agents use and what it costs, right inside Orca.</strong></p>
 
