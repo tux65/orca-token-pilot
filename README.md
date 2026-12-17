@@ -23,13 +23,7 @@
 
 ## Install
 
-Install from a local checkout:
-
-```sh
-orca plugin install .
-```
-
-Or install from GitHub:
+Install Token Pilot from GitHub:
 
 ```sh
 orca plugin install tux65/orca-token-pilot

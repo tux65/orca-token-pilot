@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "token-pilot",
   "name": "Token Pilot",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Project agent activity, usage and quota dashboard.",
   "license": "MIT",
   "cover": {
