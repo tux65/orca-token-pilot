@@ -4,9 +4,30 @@
   "execution": "trusted-worker",
   "id": "token-pilot",
   "name": "Token Pilot",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Project agent activity, usage and quota dashboard.",
   "license": "MIT",
+  "cover": {
+    "path": "docs/images/showcase/live.jpg",
+    "alt": "Token Pilot live dashboard showing token throughput, estimated cost, and active agents."
+  },
+  "screenshots": [
+    {
+      "path": "docs/images/showcase/quotas-detail.jpg",
+      "alt": "Token Pilot quota dashboard showing provider windows and Used and Remaining capacity.",
+      "caption": "Compare used and remaining provider quota."
+    },
+    {
+      "path": "docs/images/showcase/skills-detail.jpg",
+      "alt": "Token Pilot skills dashboard showing invocation counts and project details.",
+      "caption": "Review skill invocations by project."
+    },
+    {
+      "path": "docs/images/showcase/permissions-detail.jpg",
+      "alt": "Token Pilot permissions and data handling information.",
+      "caption": "See what Token Pilot accesses and why."
+    }
+  ],
   "engines": {
     "orca": ">=1.4.274"
   },

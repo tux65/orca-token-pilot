@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/showcase/live.png" width="830" alt="Live token throughput, estimated cost, and agents grouped by worktree">
+  <img src="docs/images/showcase/live.jpg" width="830" alt="Live token throughput, estimated cost, and agents grouped by worktree">
 </p>
 
 ## Install
@@ -44,15 +44,15 @@ orca plugin open local.token-pilot --panel dashboard
 - **Settings:** Choose Orca, Dark, or Light and adjust text size. Reset project statistics and skill counters separately.
 - **Status bar:** See the active project, daily usage, estimated cost, and quota warnings.
 
-![Quota dashboard showing Used and Remaining as complementary percentages, with provider reset windows](docs/images/showcase/quotas.png)
+![Quota dashboard showing Used and Remaining as complementary percentages, with provider reset windows](docs/images/showcase/quotas.jpg)
 
-![Skills dashboard showing invocation counts, worktree details, and View all](docs/images/showcase/skills.png)
+![Skills dashboard showing invocation counts, worktree details, and View all](docs/images/showcase/skills.jpg)
 
 *The images use sample project and account data.*
 
 ## Permissions and data
 
-![Token Pilot’s five permissions and why they are needed, plus local data and pricing details](docs/images/showcase/permissions.png)
+![Token Pilot’s five permissions and why they are needed, plus local data and pricing details](docs/images/showcase/permissions.jpg)
 
 [Click for permission details and data handling](docs/permissions.md).
 
