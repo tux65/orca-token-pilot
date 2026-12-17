@@ -23,16 +23,16 @@
 
 ## Install
 
-Open a terminal in your local Token Pilot checkout and run:
+Install from a local checkout:
 
 ```sh
 orca plugin install .
 ```
 
-Review the access Orca displays and run the approval command it prints. Open **Token Pilot** in Orca’s right sidebar, or run:
+Or install from GitHub:
 
 ```sh
-orca plugin open local.token-pilot --panel dashboard
+orca plugin install tux65/orca-token-pilot
 ```
 
 ## Dashboard
