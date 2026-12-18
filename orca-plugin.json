@@ -8,22 +8,22 @@
   "description": "Project agent activity, usage and quota dashboard.",
   "license": "MIT",
   "cover": {
-    "path": "docs/images/showcase/live.jpg",
+    "path": "docs/images/showcase/live.png",
     "alt": "Token Pilot live dashboard showing token throughput, estimated cost, and active agents."
   },
   "screenshots": [
     {
-      "path": "docs/images/showcase/quotas-detail.jpg",
+      "path": "docs/images/showcase/quotas.png",
       "alt": "Token Pilot quota dashboard showing provider windows and Used and Remaining capacity.",
       "caption": "Compare used and remaining provider quota."
     },
     {
-      "path": "docs/images/showcase/skills-detail.jpg",
+      "path": "docs/images/showcase/skills.png",
       "alt": "Token Pilot skills dashboard showing invocation counts and project details.",
       "caption": "Review skill invocations by project."
     },
     {
-      "path": "docs/images/showcase/permissions-detail.jpg",
+      "path": "docs/images/showcase/permissions.png",
       "alt": "Token Pilot permissions and data handling information.",
       "caption": "See what Token Pilot accesses and why."
     }
