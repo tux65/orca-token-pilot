@@ -176,7 +176,7 @@ function skillsView(s: DashboardSnapshot): string {
       const workerText = r.agent === 'antigravity'
         ? ` · ${r.worker ? `Worker ${r.worker}` : 'Worker unavailable'}${r.parentSessionId ? ` · Parent ${r.parentSessionId}` : ''}`
         : ''
-      return `<div class="agent"><div class="agent-line"><span class="agent-name">${esc(r.title || r.agent)}</span><span class="tiny muted">${r.count} uses</span></div><div class="agent-line"><span class="agent-model">${icon(r.agent)} ${esc(r.agent)}</span></div><div class="agent-line"><span class="agent-path tiny muted">${text(wt + workerText)}</span></div></div>`
+      return `<div class="agent"><div class="agent-line"><span class="agent-name">${esc(r.title || r.agent)}</span></div><div class="agent-line"><span class="agent-model">${icon(r.agent)} ${esc(r.agent)}</span></div><div class="agent-line"><span class="agent-path tiny muted">${text(wt + workerText)}</span></div></div>`
     }).join('')}</details>`
   }).join('')
   return `${allSkills ? '<button class="back" data-skills-page="summary">← Skills</button><div class="label">All skills</div>' : '<div class="label">Skills & agents</div>'}<div class="summary"><div class="metric"><small>Unique skills</small><strong class="purple mono">${num(names.length)}</strong></div><div class="metric"><small>Invocations</small><strong class="skill-invocations mono">${num(totalInvocations)}</strong></div></div><p class="note tiny">Worktree and task details are shown when available.</p>${sourceNote}${groups || '<p class="empty">No skill usage observed yet.</p>'}${!allSkills && names.length > 4 ? '<button class="panel-button" data-skills-page="all">View all</button>' : ''}`
