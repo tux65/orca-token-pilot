@@ -769,6 +769,7 @@ export interface EnrichedSession {
   projectName: string | null
   workspacePath: string | null
   workspaceName: string
+  branch: string | null
   botName: string | null
   provenance: ResolvedProvenance
   modelLabel: string
@@ -929,9 +930,9 @@ function resolveProjectAndWorktree(
   sessionPath: string | null,
   indexedWorkspaces: IndexedWorkspace[],
   homeNorm: string | null
-): { projectName: string | null; workspaceName: string } {
+): { projectName: string | null; workspaceName: string; branch: string | null } {
   if (!sessionPath) {
-    return { projectName: null, workspaceName: 'local' }
+    return { projectName: null, workspaceName: 'local', branch: null }
   }
   const sNorm = normalizeFsPath(sessionPath)
   if (sNorm) {
@@ -939,7 +940,8 @@ function resolveProjectAndWorktree(
       if (sNorm === w.normPath || sNorm.startsWith(w.normPath + path.sep)) {
         return {
           projectName: w.project,
-          workspaceName: w.name
+          workspaceName: w.name,
+          branch: w.branch ?? null
         }
       }
     }
@@ -953,7 +955,7 @@ function resolveProjectAndWorktree(
   const projectName =
     !isHomeDir && parentBase && !ignoredParents.has(parentBase) ? parentBase : null
 
-  return { projectName, workspaceName: base }
+  return { projectName, workspaceName: base, branch: null }
 }
 
 interface SpawnedSubagentIndex {
@@ -1137,7 +1139,7 @@ function enrichSessions(
     const jMeta = sessionMetadata(journal, st)
     const liveAgent = liveBySessionKey.get(`${st.agent}:${st.sessionId}`)
     const workspacePath = liveAgent?.workspacePath || jMeta?.workspacePath || st.cwd || null
-    const { projectName, workspaceName } = resolveProjectAndWorktree(
+    const { projectName, workspaceName, branch } = resolveProjectAndWorktree(
       workspacePath,
       indexedWorkspaces,
       homeNorm
@@ -1207,6 +1209,7 @@ function enrichSessions(
       projectName,
       workspacePath,
       workspaceName,
+      branch,
       botName: null,
       provenance: { bucket: 'cli', client: 'cli', label: 'CLI' },
       modelLabel,
@@ -2043,6 +2046,7 @@ export function buildDashboardSnapshot(
       projectName: s.projectName,
       workspaceName: s.workspaceName,
       workspacePath: s.workspacePath,
+      branch: s.branch,
       botName: s.botName ?? resolveWorkspaceBotName(s.workspacePath, runtime.botByWorkspacePath),
       provenanceBucket: s.provenance.bucket,
       provenanceClient: s.provenance.client,
@@ -2782,6 +2786,7 @@ function buildLiveAgentCards(params: {
         projectName: matchedSession.projectName,
         workspaceName: matchedSession.workspaceName,
         workspacePath: matchedSession.workspacePath,
+        branch: matchedSession.branch,
         botName: resolveSessionBotName(
           sKey,
           matchedSession.workspacePath ?? termWsPath,
@@ -2832,6 +2837,7 @@ function buildLiveAgentCards(params: {
         projectName: resolvedWs.projectName,
         workspaceName: resolvedWs.workspaceName,
         workspacePath: termWsPath,
+        branch: resolvedWs.branch,
         botName: resolveWorkspaceBotName(termWsPath, runtime.botByWorkspacePath),
         provenanceBucket: 'orca',
         provenanceClient: 'orca',
@@ -2899,6 +2905,7 @@ function buildLiveAgentCards(params: {
       projectName: s.projectName,
       workspaceName: s.workspaceName,
       workspacePath: s.workspacePath,
+      branch: s.branch,
       botName: resolveSessionBotName(
         sKey,
         s.workspacePath,
@@ -3069,6 +3076,7 @@ export function pollSingleLiveAgent(
     projectName: fallback.projectName,
     workspaceName: fallback.workspaceName,
     workspacePath: fallback.workspacePath,
+    branch: fallback.branch,
     botName: resolveSessionBotName(
       sKey,
       fallback.workspacePath,

@@ -22,6 +22,7 @@ import {
   type StatsFilterSet,
   type StatsQueryInput,
   type StatsQueryResult,
+  type StatsSessionCard,
   type TimeBucket,
   type TokenBreakdown,
   type WorktreeHierarchyNode
@@ -614,6 +615,53 @@ export function queryStats(
 
   const worktreeCount = hierarchy.reduce((sum, p) => sum + p.worktreeCount, 0)
 
+  const allCards: StatsSessionCard[] = slices
+    .map((sl) => {
+      const ag = sl.session.state.agent
+      const rawParent = sl.session.state.parentSessionId?.trim() || ''
+      const parentSessionKey = rawParent ? (rawParent.includes(':') ? rawParent : `${ag}:${rawParent}`) : null
+      const cacheBase = sl.tokens.input + sl.tokens.cacheRead + sl.tokens.cacheWrite
+      const lastTurnTs = sl.turns[sl.turns.length - 1]?.ts ?? sl.session.state.updatedAtMs
+      return {
+        sessionKey: `${ag}:${sl.session.state.sessionId}`,
+        parentSessionKey,
+        agent: ag,
+        providerLabel: sl.session.providerLabel,
+        modelLabel: sl.session.modelLabel,
+        reasoningLevels: sl.session.reasoningLevels ?? [],
+        title: sl.session.title,
+        projectName: sl.projectLabel,
+        workspaceName: sl.workspaceName,
+        worktreeKey: sl.worktreeKey,
+        branch: sl.session.branch ?? null,
+        botName: sl.botName,
+        botKey: sl.botKey,
+        isSubagent: sl.session.isSubagent,
+        updatedAt: lastTurnTs || sl.session.state.updatedAtMs,
+        cacheHitPercent: cacheBase > 0 ? Math.round((sl.tokens.cacheRead / cacheBase) * 100) : null,
+        tokens: sl.tokens
+      }
+    })
+    .sort((a, b) => b.updatedAt - a.updatedAt || b.tokens.costUsd - a.tokens.costUsd)
+
+  const isPaged = input.sessionOffset !== undefined || input.sessionLimit !== undefined
+  let sessionsOut: StatsSessionCard[]
+  let sessionsTotal: number
+  if (isPaged) {
+    const allKeys = new Set(allCards.map((c) => c.sessionKey))
+    const roots = allCards.filter((c) => !c.parentSessionKey || c.parentSessionKey === c.sessionKey || !allKeys.has(c.parentSessionKey))
+    sessionsTotal = roots.length
+    const offset = Math.max(0, Math.floor(input.sessionOffset ?? 0))
+    const limit = Math.max(1, Math.min(200, Math.floor(input.sessionLimit ?? 25)))
+    const pagedRoots = roots.slice(offset, offset + limit)
+    const pagedRootKeys = new Set(pagedRoots.map((r) => r.sessionKey))
+    const attachedSubs = allCards.filter((c) => c.parentSessionKey && pagedRootKeys.has(c.parentSessionKey))
+    sessionsOut = [...pagedRoots, ...attachedSubs]
+  } else {
+    sessionsTotal = allCards.length
+    sessionsOut = allCards.slice(0, 200)
+  }
+
   return {
     generatedAt: now,
     scope: input.scope,
@@ -629,6 +677,8 @@ export function queryStats(
     agentCount: sessionCount + subagentCount,
     buckets,
     hierarchy,
+    sessions: sessionsOut,
+    sessionsTotal,
     byBot,
     byAgent,
     byModel,

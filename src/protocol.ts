@@ -144,6 +144,7 @@ export interface LiveAgentCard {
   projectName: string | null
   workspaceName: string
   workspacePath: string | null
+  branch?: string | null
   /** Orcabot owner name for the local workspace, when attributed via `orca worktree ps`. */
   botName?: string | null
   /** Coarse usage source provenance bucket (`orca` | `external` | `cli`). */
@@ -180,6 +181,7 @@ export interface WorktreeSessionItem {
   projectName: string | null
   workspaceName: string
   workspacePath: string | null
+  branch?: string | null
   /** Orcabot owner name for the local workspace, when attributed via `orca worktree ps`. */
   botName?: string | null
   /** Coarse usage source provenance bucket (`orca` | `external` | `cli`). */
@@ -511,6 +513,8 @@ export interface StatsQueryInput {
   endMs: number | null
   groupBy: StatsGroupBy
   filters?: StatsFilterSet
+  sessionOffset?: number
+  sessionLimit?: number
 }
 
 export interface AgentHierarchyNode {
@@ -558,6 +562,26 @@ export interface StatsFilterOptions {
   models: string[]
 }
 
+export interface StatsSessionCard {
+  sessionKey: string
+  parentSessionKey: string | null
+  agent: AgentKind
+  providerLabel: string
+  modelLabel: string
+  reasoningLevels: string[]
+  title: string
+  projectName: string
+  workspaceName: string
+  worktreeKey: string
+  branch?: string | null
+  botName: string | null
+  botKey: string
+  isSubagent: boolean
+  updatedAt: number
+  cacheHitPercent: number | null
+  tokens: TokenBreakdown
+}
+
 export interface StatsQueryResult {
   generatedAt: number
   scope: ScopeMode
@@ -573,6 +597,8 @@ export interface StatsQueryResult {
   agentCount: number
   buckets: TimeBucket[]
   hierarchy: ProjectHierarchyNode[]
+  sessions: StatsSessionCard[]
+  sessionsTotal: number
   byBot: BotSummaryRow[]
   byAgent: AgentSummaryRow[]
   byModel: ModelSummaryRow[]

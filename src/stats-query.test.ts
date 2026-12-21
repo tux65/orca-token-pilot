@@ -30,11 +30,13 @@ function makeSession(opts: {
   cwd: string
   turns: Array<{ ts: number; tokens: number; cost?: number }>
   isSubagent?: boolean
+  parentSessionId?: string
   model?: string
 }) {
   const st = createEmptySessionState(opts.id, opts.agent, `/logs/${opts.id}.jsonl`)
   st.cwd = opts.cwd
   st.isSubagent = Boolean(opts.isSubagent)
+  if (opts.parentSessionId) st.parentSessionId = opts.parentSessionId
   st.createdAtMs = opts.turns[0].ts
   st.updatedAtMs = opts.turns[opts.turns.length - 1].ts
   st.lastMtimeMs = st.updatedAtMs
@@ -62,7 +64,7 @@ test('queryStats builds Project -> Worktree -> Bot / Agent hierarchy with accura
   const sessions = [
     makeSession({ id: 's1', agent: 'claude', cwd: '/repo/chiton-main', turns: [{ ts: t0, tokens: 500 }] }),
     makeSession({ id: 's2', agent: 'codex', cwd: '/repo/chiton-main', turns: [{ ts: t0 + 60_000, tokens: 300 }] }),
-    makeSession({ id: 's3', agent: 'codex', cwd: '/repo/chiton-main', turns: [{ ts: t0 + 120_000, tokens: 200 }], isSubagent: true }),
+    makeSession({ id: 's3', agent: 'codex', cwd: '/repo/chiton-main', turns: [{ ts: t0 + 120_000, tokens: 200 }], isSubagent: true, parentSessionId: 's2' }),
     makeSession({ id: 's4', agent: 'antigravity', cwd: '/repo/chiton-feat', turns: [{ ts: t0 + 180_000, tokens: 400 }] }),
     makeSession({ id: 's5', agent: 'claude', cwd: '/repo/other-main', turns: [{ ts: t0 + 240_000, tokens: 900 }] })
   ]
@@ -84,6 +86,35 @@ test('queryStats builds Project -> Worktree -> Bot / Agent hierarchy with accura
   assert.equal(active.hierarchy[0].worktrees.length, 2)
   assert.equal(active.hierarchy[0].worktrees[0].botName, 'pilot-bot')
   assert.equal(active.byBot.length, 2)
+  assert.equal(active.sessions.length, 4)
+  assert.equal(active.sessionsTotal, 4)
+  const s1Card = active.sessions.find((s) => s.sessionKey === 'claude:s1')
+  assert.ok(s1Card)
+  assert.equal(s1Card.projectName, 'chiton')
+  assert.equal(s1Card.workspaceName, 'chiton-main')
+  assert.equal(s1Card.tokens.total, 500)
+
+  const page1 = queryStats(sessions, journal, pricing, makeRuntime(), {
+    scope: 'worktree',
+    startMs: t0 - 1000,
+    endMs: t0 + 3600_000,
+    groupBy: 'agent',
+    sessionOffset: 0,
+    sessionLimit: 2
+  })
+  assert.equal(page1.sessionsTotal, 3)
+  assert.equal(page1.sessions.filter((s) => !s.isSubagent).length, 2)
+
+  const page2 = queryStats(sessions, journal, pricing, makeRuntime(), {
+    scope: 'worktree',
+    startMs: t0 - 1000,
+    endMs: t0 + 3600_000,
+    groupBy: 'agent',
+    sessionOffset: 2,
+    sessionLimit: 2
+  })
+  assert.equal(page2.sessionsTotal, 3)
+  assert.equal(page2.sessions.filter((s) => !s.isSubagent).length, 1)
 
   const allProjects = queryStats(sessions, journal, pricing, makeRuntime(), {
     scope: 'all',
