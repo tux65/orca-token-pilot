@@ -759,7 +759,7 @@ function mergeProvenanceSignals(
   return Object.keys(merged).length > 0 ? merged : undefined
 }
 
-interface EnrichedSession {
+export interface EnrichedSession {
   state: SessionTranscriptState
   usageTurns: ReadonlyMap<string, ParsedTurnUsage>
   mergedOrcaObserved?: boolean
@@ -1867,6 +1867,82 @@ function aggregatePeriod(
     ...(includeProvenance
       ? { provenance: finalizeProvenanceSummary(periodProv, totalTokens.costUsd) }
       : {})
+  }
+}
+
+export interface PreparedStatsSessions {
+  enrichedAll: EnrichedSession[]
+  projectSessions: EnrichedSession[]
+  enabledAgents: AgentKind[]
+  indexedWorkspaces: IndexedWorkspace[]
+  knownWorkspaces: KnownOrcaWorkspace[]
+  focusedProject: string | null
+  focusedProjectId: string | null
+}
+
+export function prepareStatsSessions(
+  rawSessions: SessionTranscriptState[],
+  journal: JournalIndex,
+  pricing: PricingEngine,
+  runtime: WorkspaceRuntimeContext
+): PreparedStatsSessions {
+  runtime = withoutDisabledLiveAgents(runtime)
+  const disabledAgents = runtime.disabledAgents
+  const enabledAgents = ALL_AGENTS.filter((a) => !disabledAgents?.has(a))
+  const knownWorkspaces = runtime.knownWorkspaces ?? []
+  const indexedWorkspaces = indexKnownWorkspaces(knownWorkspaces)
+  const liveBySessionKey = indexLiveAgents(runtime.liveAgents)
+  const enrichedAll = enrichSessions(
+    rawSessions,
+    journal,
+    pricing,
+    indexedWorkspaces,
+    liveBySessionKey,
+    rawSessions,
+    {
+      botByWorkspacePath: runtime.botByWorkspacePath,
+      liveAgents: runtime.liveAgents,
+      homeDir: runtime.homeDir,
+      orcaAppDirs: runtime.orcaAppDirs,
+      statsCutoffs: runtime.statsCutoffs
+    }
+  )
+  const focusedPathNorm = normalizeFsPath(runtime.focusedPath)
+  const matchedFocusedWs =
+    (runtime.focusedId
+      ? indexedWorkspaces.find((w) => w.id === runtime.focusedId)
+      : undefined) ??
+    (focusedPathNorm
+      ? indexedWorkspaces.find(
+          (w) => focusedPathNorm === w.normPath || focusedPathNorm.startsWith(w.normPath + path.sep)
+        )
+      : undefined)
+  const focusedKnownWorkspace = knownWorkspaces.find(
+    (w) =>
+      (runtime.focusedId && w.id === runtime.focusedId) ||
+      (focusedPathNorm && normalizeFsPath(w.path) === focusedPathNorm)
+  )
+  const focusedProject = focusedKnownWorkspace?.project?.trim() || runtime.focusedProject || null
+  const focusedProjectId = focusedKnownWorkspace?.projectId ?? null
+  const projectPaths = focusedProjectId
+    ? knownWorkspaces
+        .filter((w) => w.projectId === focusedProjectId)
+        .map((w) => normalizeFsPath(w.path))
+        .filter((p): p is string => !!p)
+    : focusedPathNorm
+      ? [focusedPathNorm]
+      : []
+  const projectSessions = enrichedAll.filter((s) =>
+    projectPaths.some((projectPath) => isSameOrChildWorktreePath(s.workspacePath, projectPath))
+  )
+  return {
+    enrichedAll,
+    projectSessions,
+    enabledAgents,
+    indexedWorkspaces,
+    knownWorkspaces,
+    focusedProject,
+    focusedProjectId
   }
 }
 

@@ -1512,6 +1512,79 @@ export class TranscriptScanner {
     return outPayload
   }
 
+  /**
+   * Exports all completed/archived sessions for monthly chunked storage (`history.v8.*`).
+   * Retains 30-minute slot compaction for sessions older than 7 days so custom date+time
+   * queries remain accurate without the 240 KiB single-key cap.
+   */
+  exportArchivedFilesSnapshot(
+    now = Date.now(),
+    resetBoundaries: readonly number[] = []
+  ): {
+    files: Record<string, CachedFileSummary>
+    skipped: Record<string, CachedSkippedEntry>
+    observedOrca: string[]
+  } | null {
+    if (!this.dirtyHistoricalCache) return null
+    this.dirtyHistoricalCache = false
+
+    const todayStart = new Date(now)
+    todayStart.setHours(0, 0, 0, 0)
+    const archiveBeforeMs = todayStart.getTime()
+    const fullTurnCutoffMs = archiveBeforeMs - FULL_TURN_RETENTION_DAYS * 86_400_000
+
+    const files: Record<string, CachedFileSummary> = {}
+    for (const [filePath, st] of this.statesByFile.entries()) {
+      if (
+        this.incompleteFiles.has(filePath) ||
+        this.disabledAgents.has(st.agent) ||
+        st.lastMtimeMs >= archiveBeforeMs ||
+        st.turnsByKey.size === 0 ||
+        st.isInternalHelper
+      ) {
+        continue
+      }
+      const wantsFullDetail = st.lastMtimeMs >= fullTurnCutoffMs
+      files[filePath] = buildCachedFileSummary(
+        filePath,
+        st,
+        wantsFullDetail,
+        true,
+        this.subagentMetaByFile,
+        '30m',
+        resetBoundaries
+      )
+    }
+
+    const skipped: Record<string, CachedSkippedEntry> = {}
+    for (const [filePath, marker] of this.skippedFiles.entries()) {
+      if (
+        files[filePath] ||
+        this.incompleteFiles.has(filePath) ||
+        this.disabledAgents.has(marker.agent) ||
+        marker.mtimeMs >= archiveBeforeMs
+      ) {
+        continue
+      }
+      skipped[filePath] = [
+        marker.mtimeMs,
+        marker.sizeBytes,
+        marker.agent,
+        marker.isInternalHelper ? 1 : 0
+      ]
+    }
+
+    const observedOrca: string[] = []
+    for (const key of this.observedOrcaSessionKeys) {
+      const colonIdx = key.indexOf(':')
+      const agentPrefix = colonIdx > 0 ? key.slice(0, colonIdx) : ''
+      if (!isAgentKind(agentPrefix) || this.disabledAgents.has(agentPrefix)) continue
+      observedOrca.push(key)
+    }
+
+    return { files, skipped, observedOrca }
+  }
+
   getJournalIndex(): JournalIndex {
     return this.journalIndex
   }

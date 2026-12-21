@@ -490,11 +490,158 @@ export interface LiveAgentPollResult {
   agent: LiveAgentCard | null
 }
 
+export type StatsGroupBy = 'hierarchy' | 'bot' | 'agent' | 'model'
+
+export type StatsExportFormat = 'csv' | 'json' | 'markdown'
+
+export type StatsExportContent = 'summary' | 'sessions'
+
+export interface StatsFilterSet {
+  projectKeys?: string[]
+  worktreeKeys?: string[]
+  botKeys?: string[]
+  agents?: AgentKind[]
+  models?: string[]
+}
+
+export interface StatsQueryInput {
+  scope: ScopeMode
+  projectId?: string | null
+  startMs: number | null
+  endMs: number | null
+  groupBy: StatsGroupBy
+  filters?: StatsFilterSet
+}
+
+export interface AgentHierarchyNode {
+  agent: AgentKind
+  providerLabel: string
+  modelLabel: string
+  sessionCount: number
+  subagentCount: number
+  agentCount: number
+  tokens: TokenBreakdown
+  sharePercent: number
+}
+
+export interface WorktreeHierarchyNode {
+  worktreeKey: string
+  workspaceName: string
+  workspacePath: string | null
+  botName: string | null
+  botKey: string
+  sessionCount: number
+  subagentCount: number
+  agentCount: number
+  tokens: TokenBreakdown
+  sharePercent: number
+  agents: AgentHierarchyNode[]
+}
+
+export interface ProjectHierarchyNode {
+  projectKey: string
+  projectName: string
+  worktreeCount: number
+  sessionCount: number
+  subagentCount: number
+  agentCount: number
+  tokens: TokenBreakdown
+  sharePercent: number
+  worktrees: WorktreeHierarchyNode[]
+}
+
+export interface StatsFilterOptions {
+  projects: Array<{ key: string; label: string }>
+  worktrees: Array<{ key: string; label: string }>
+  bots: Array<{ key: string; label: string }>
+  agents: AgentKind[]
+  models: string[]
+}
+
+export interface StatsQueryResult {
+  generatedAt: number
+  scope: ScopeMode
+  startMs: number | null
+  endMs: number | null
+  groupBy: StatsGroupBy
+  tokens: TokenBreakdown
+  tps: TpsStats
+  projectCount: number
+  worktreeCount: number
+  sessionCount: number
+  subagentCount: number
+  agentCount: number
+  buckets: TimeBucket[]
+  hierarchy: ProjectHierarchyNode[]
+  byBot: BotSummaryRow[]
+  byAgent: AgentSummaryRow[]
+  byModel: ModelSummaryRow[]
+  availableFilters: StatsFilterOptions
+}
+
+export interface StatsExportInput {
+  scope: ScopeMode
+  projectId?: string | null
+  startMs: number | null
+  endMs: number | null
+  filters?: StatsFilterSet
+  content: StatsExportContent
+  format: StatsExportFormat
+}
+
+export interface StatsExportResult {
+  filename: string
+  mimeType: string
+  data: string
+  exportId?: string
+  chunkIndex: number
+  totalChunks: number
+}
+
+export interface MonthStorageSummary {
+  month: string
+  bytes: number
+  sessionCount: number
+  minTs: number
+  maxTs: number
+}
+
+export interface StorageInfo {
+  totalBytes: number
+  historyBytes: number
+  manifestBytes: number
+  skillHistoryBytes: number
+  sessionCount: number
+  monthCount: number
+  months: MonthStorageSummary[]
+  defaultStatsScope: ScopeMode
+}
+
 declare module 'orca' {
   interface PluginRequests {
     'dashboard.get': {
       input: { forceScan?: boolean; locale?: string }
       output: DashboardSnapshot
+    }
+    'stats.query': {
+      input: StatsQueryInput
+      output: StatsQueryResult
+    }
+    'stats.export': {
+      input: StatsExportInput
+      output: StatsExportResult
+    }
+    'stats.exportChunk': {
+      input: { exportId: string; chunkIndex: number }
+      output: StatsExportResult
+    }
+    'storage.info': {
+      input: Record<string, never>
+      output: StorageInfo
+    }
+    'storage.prune': {
+      input: { olderThanMonths: number }
+      output: StorageInfo
     }
     'stats.reset': {
       input: { projectId: string }

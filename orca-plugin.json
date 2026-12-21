@@ -132,6 +132,14 @@
         "description": "When off, stops reading Gemini CLI transcripts and settings, clears its cached sessions, and hides it from the UI.",
         "type": "boolean",
         "default": true
+      },
+      {
+        "key": "defaultStatsScope",
+        "title": "Default Stats scope",
+        "description": "Choose whether the Stats tab opens on the active project or across all projects by default.",
+        "type": "string",
+        "enum": ["worktree", "all"],
+        "default": "worktree"
       }
     ],
     "statusBarItems": [
