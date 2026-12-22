@@ -1,0 +1,72 @@
+name: AI Code Review
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 'Pull Request number to review'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: ai-review-${{ github.repository }}-${{ github.event.pull_request.number || inputs.pr_number }}
+  cancel-in-progress: true
+
+env:
+  DEBOUNCE_SECONDS: ${{ vars.AI_REVIEW_DEBOUNCE_SECONDS || '60' }}
+
+jobs:
+  code-review:
+    name: AI Code Review
+    # Protect self-hosted runner from untrusted fork PRs
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 20
+
+    steps:
+      - name: Debounce consecutive pushes
+        if: github.event_name == 'pull_request'
+        run: |
+          echo "Waiting ${DEBOUNCE_SECONDS}s to debounce consecutive pushes..."
+          sleep "${DEBOUNCE_SECONDS}"
+
+      # Checkout trusted base branch for review script and template so PR changes cannot execute arbitrary scripts
+      - name: Checkout trusted base branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Resolve target PR head SHA
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+        run: |
+          HEAD_SHA=$(gh pr view "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --json headRefOid -q '.headRefOid')
+          echo "head_sha=${HEAD_SHA}" >> "${GITHUB_OUTPUT}"
+
+      # Checkout PR code into an isolated directory treated strictly as data
+      - name: Checkout PR workspace
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.pr.outputs.head_sha }}
+          path: pr-workspace
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Run AI code review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+          PR_WORKSPACE: pr-workspace
+          TEMPLATE_FILE: .github/templates/pr-review-summary.md
+        run: node .github/scripts/ai-review.mjs
