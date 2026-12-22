@@ -223,15 +223,13 @@ test('dedupeInlineFindings skips findings matching fingerprint marker or normali
   assert.equal(result[0].fingerprint, fp3);
 });
 
-test('renderPrSummary preserves metacharacters and omits model, effort, and token info', () => {
+test('renderPrSummary renders minimal Pr Dog template, preserves metacharacters, and omits bloat/model/effort/token', () => {
   const template = [
-    '## AI Code Review — {{RISK_BADGE}} Risk: {{RISK_SCORE}}/10 ({{RISK_LABEL}})',
+    '<p><img src="https://raw.githubusercontent.com/{{REPO}}/main/.github/assets/pr-dog-logo.png" alt="Pr Dog" height="44" align="absmiddle" /> &nbsp;<strong>Pr Dog</strong></p>',
+    '<img src="https://raw.githubusercontent.com/{{REPO}}/main/.github/assets/risk-gauge-{{RISK_GAUGE_INT}}.svg" alt="Risk: {{RISK_SCORE}}/10 ({{RISK_LABEL}})" width="170" align="left" />',
     '{{SUMMARY}}',
-    '{{RISK_RATIONALE_BLOCK}}',
+    '<br clear="left" />',
     '{{FINDINGS_SECTION}}',
-    '{{BEHAVIOR_CHANGES_SECTION}}',
-    '{{REVIEW_TYPE}} | {{DIFF_RANGE}} | {{HEAD_SHA}} | {{COVERAGE_SUMMARY}} | {{DURATION_SECONDS}}s',
-    '{{SKIPPED_FILES_BLOCK}}',
     '<!-- ai-review-state:sha={{HEAD_SHA}} -->',
   ].join('\n');
 
@@ -254,7 +252,7 @@ test('renderPrSummary preserves metacharacters and omits model, effort, and toke
       },
     ],
     summaryOnly: [],
-    behaviorChanges: [],
+    behaviorChanges: ['Should not appear in minimal template'],
     totalFiles: 3,
     reviewedFiles: 2,
     skippedFiles: [{ path: 'dist/app.js', reason: 'generated' }],
@@ -265,11 +263,18 @@ test('renderPrSummary preserves metacharacters and omits model, effort, and toke
     stats: { promptTokens: 99999, completionTokens: 88888, totalTokens: 188887 },
   });
 
+  assert.ok(rendered.includes('Pr Dog'));
+  assert.ok(rendered.includes('https://raw.githubusercontent.com/acme/repo/main/.github/assets/pr-dog-logo.png'));
+  assert.ok(rendered.includes('https://raw.githubusercontent.com/acme/repo/main/.github/assets/risk-gauge-7.svg'));
   assert.ok(rendered.includes('Uses $& and & | \\ `code` "quotes"'));
   assert.ok(rendered.includes('https://github.com/acme/repo/blob/abc123def456/src/a.ts#L11'));
+  assert.ok(rendered.includes('- 🟠 High ·'));
   assert.ok(rendered.includes('Fix \\| pipe & $& check'));
-  assert.ok(rendered.includes('dist/app.js'));
+  assert.ok(rendered.includes('<!-- ai-review-state:sha=abc123def456 -->'));
+  assert.ok(!rendered.includes('<table'));
+  assert.ok(!rendered.includes('Review Details'));
   assert.ok(!rendered.includes('Behavior Changes'));
+  assert.ok(!rendered.includes('dist/app.js'));
   assert.ok(!rendered.includes('gemini-secret-alias'));
   assert.ok(!rendered.includes('ULTRA_SECRET_EFFORT'));
   assert.ok(!rendered.includes('188887'));

@@ -1,4 +1,4 @@
-name: AI Code Review
+name: Pr Dog
 
 on:
   pull_request:
@@ -23,7 +23,7 @@ env:
 
 jobs:
   code-review:
-    name: AI Code Review
+    name: Pr Dog
     # Protect self-hosted runner from untrusted fork PRs
     if: >-
       github.event_name == 'workflow_dispatch' ||
@@ -63,7 +63,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Run AI code review
+      - name: Run Pr Dog review
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}

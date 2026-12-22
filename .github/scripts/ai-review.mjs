@@ -380,7 +380,7 @@ function main() {
     ghJsonRequest('POST', `repos/${repo}/pulls/${prNumber}/reviews`, {
       commit_id: headSha,
       event: 'COMMENT',
-      body: `AI Code Review (${reviewType}) — Risk: ${riskScore}/10 (${riskLabel}), ${newInline.length} new inline finding(s).`,
+      body: `Pr Dog (${reviewType}) — Risk: ${riskScore}/10 (${riskLabel}), ${newInline.length} new inline finding(s).`,
       comments: newInline.map((f) => ({
         path: f.path,
         line: f.line,

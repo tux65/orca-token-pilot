@@ -196,7 +196,7 @@ export function extractReviewPayload(rawCliStdout) {
     : [];
 
   return {
-    summary: typeof inner.summary === 'string' ? inner.summary.trim() : 'AI Code Review completed.',
+    summary: typeof inner.summary === 'string' ? inner.summary.trim() : 'Pr Dog review completed.',
     riskRationale: typeof inner.risk_rationale === 'string' ? inner.risk_rationale.trim() : '',
     behaviorChanges: Array.isArray(inner.behavior_changes)
       ? inner.behavior_changes.map((x) => String(x).trim()).filter(Boolean)
@@ -295,15 +295,13 @@ export function renderPrSummary(template, data) {
   const findingsSection =
     rows.length === 0
       ? 'No actionable issues found.'
-      : [
-          '| Severity | Category | Location | Placement | Explanation |',
-          '| :--- | :--- | :--- | :--- | :--- |',
-          ...rows.map((f) => {
+      : rows
+          .map((f) => {
             const badge = SEVERITY_BADGES[f.severity] ?? f.severity;
             const loc = formatLocation(data.repo, data.headSha, f);
-            return `| ${badge} | ${escapeTableCell(f.category)} | ${loc} | ${f.placement} | ${escapeTableCell(f.body)} |`;
-          }),
-        ].join('\n');
+            return `- ${badge} · ${loc} — ${escapeTableCell(f.body)}`;
+          })
+          .join('\n');
 
   const riskRationaleBlock = data.riskRationale
     ? `\n**Risk rationale:** ${data.riskRationale}\n`
@@ -333,11 +331,15 @@ export function renderPrSummary(template, data) {
       : '';
 
   const riskBadge = RISK_BADGES[data.riskLabel] ?? '⚪';
+  const riskScoreNum = Number(data.riskScore ?? 0);
+  const riskGaugeInt = Math.max(0, Math.min(10, Math.round(Number.isFinite(riskScoreNum) ? riskScoreNum : 0)));
 
   let out = String(template);
   const replacements = {
+    '{{REPO}}': data.repo ?? '',
     '{{RISK_BADGE}}': riskBadge,
     '{{RISK_SCORE}}': String(data.riskScore ?? 0),
+    '{{RISK_GAUGE_INT}}': String(riskGaugeInt),
     '{{RISK_LABEL}}': data.riskLabel ?? 'Low',
     '{{SUMMARY}}': data.summary ?? '',
     '{{RISK_RATIONALE_BLOCK}}': riskRationaleBlock,
@@ -368,7 +370,7 @@ export function renderJobSummary(data) {
   const coveragePct = totalFiles > 0 ? Math.round((reviewedFiles / totalFiles) * 100) : 100;
 
   return [
-    '## AI Code Review Dashboard',
+    '## Pr Dog Dashboard',
     '',
     '| Metric | Value |',
     '| :--- | :--- |',
