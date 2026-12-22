@@ -157,19 +157,20 @@ function normalizeNumber(value) {
 
 export function extractReviewPayload(rawCliStdout) {
   const wrapper = extractJsonObject(rawCliStdout);
-  const rawStats = wrapper.stats ?? {};
+  const rawStats = wrapper.stats ?? wrapper.usage ?? {};
   const stats = {
-    promptTokens: normalizeNumber(rawStats.promptTokens),
-    completionTokens: normalizeNumber(rawStats.completionTokens),
-    totalTokens: normalizeNumber(rawStats.totalTokens),
-    apiLatencyMs: normalizeNumber(rawStats.apiLatencyMs),
+    promptTokens: normalizeNumber(rawStats.promptTokens ?? rawStats.input_tokens),
+    completionTokens: normalizeNumber(rawStats.completionTokens ?? rawStats.output_tokens),
+    totalTokens: normalizeNumber(rawStats.totalTokens ?? rawStats.total_tokens),
+    apiLatencyMs: normalizeNumber(rawStats.apiLatencyMs ?? wrapper.duration_ms),
   };
 
   let inner = wrapper;
-  if (typeof wrapper.response === 'string') {
-    inner = extractJsonObject(wrapper.response);
-  } else if (wrapper.response && typeof wrapper.response === 'object') {
-    inner = wrapper.response;
+  const candidateInner = wrapper.structured_output ?? wrapper.response ?? wrapper.result;
+  if (typeof candidateInner === 'string') {
+    inner = extractJsonObject(candidateInner);
+  } else if (candidateInner && typeof candidateInner === 'object') {
+    inner = candidateInner;
   }
 
   if (typeof inner.summary !== 'string' && !Array.isArray(inner.findings)) {

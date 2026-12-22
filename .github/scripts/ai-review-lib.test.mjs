@@ -156,6 +156,29 @@ test('extractReviewPayload throws clear error on malformed payload', () => {
   assert.throws(() => extractReviewPayload(JSON.stringify({ response: 'no object here' })), /JSON/i);
 });
 
+test('extractReviewPayload parses agy structured_output and usage fields', () => {
+  const cliStdout = JSON.stringify({
+    structured_output: {
+      summary: 'Clean PR.',
+      risk_rationale: 'No issues.',
+      behavior_changes: [],
+      findings: [],
+    },
+    usage: { input_tokens: 500, output_tokens: 120, total_tokens: 620 },
+    duration_ms: 2100,
+  });
+
+  const parsed = extractReviewPayload(cliStdout);
+  assert.equal(parsed.summary, 'Clean PR.');
+  assert.deepEqual(parsed.findings, []);
+  assert.deepEqual(parsed.stats, {
+    promptTokens: 500,
+    completionTokens: 120,
+    totalTokens: 620,
+    apiLatencyMs: 2100,
+  });
+});
+
 test('partitionFindings separates in-hunk inline findings from out-of-hunk/null-line summary findings', () => {
   const diffLines = new Map([['src/a.ts', new Set([10, 11, 12])]]);
   const findings = [

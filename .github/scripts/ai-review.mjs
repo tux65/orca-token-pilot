@@ -121,31 +121,64 @@ function buildPrompt({ diffBase, headSha, reviewType, preview, ruleGroups }) {
   ].join('\n');
 }
 
-function runGeminiWithRetry({ geminiBin, model, approvalMode, prompt, cwd, maxRetries, timeoutSeconds }) {
+const REVIEW_JSON_SCHEMA = JSON.stringify({
+  type: 'object',
+  required: ['summary', 'findings'],
+  properties: {
+    summary: { type: 'string' },
+    risk_rationale: { type: 'string' },
+    behavior_changes: { type: 'array', items: { type: 'string' } },
+    findings: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['path', 'category', 'severity', 'content'],
+        properties: {
+          path: { type: 'string' },
+          start_line: { type: ['integer', 'null'] },
+          end_line: { type: ['integer', 'null'] },
+          category: {
+            type: 'string',
+            enum: ['bug', 'security', 'performance', 'maintainability', 'test', 'style', 'documentation', 'other'],
+          },
+          severity: { type: 'string', enum: ['critical', 'high', 'medium', 'low'] },
+          content: { type: 'string' },
+        },
+      },
+    },
+  },
+});
+
+function runReviewerWithRetry({ reviewBin, model, effort, mode, skipPermissions, useSandbox, prompt, cwd, maxRetries, timeoutSeconds }) {
   const args = [];
   if (model) args.push('--model', model);
+  if (effort) args.push('--effort', effort);
+  if (mode) args.push('--mode', mode);
+  if (useSandbox) args.push('--sandbox');
+  if (skipPermissions) args.push('--dangerously-skip-permissions');
   args.push('--output-format', 'json');
-  if (approvalMode) args.push('--approval-mode', approvalMode);
+  args.push('--json-schema', REVIEW_JSON_SCHEMA);
+  args.push('--print-timeout', `${timeoutSeconds}s`);
   args.push('-p', prompt);
 
   let lastError = null;
   for (let attempt = 1; attempt <= maxRetries + 1; attempt += 1) {
-    console.log(`Running Gemini review (attempt ${attempt}/${maxRetries + 1})...`);
-    const result = runCmd(geminiBin, args, {
+    console.log(`Running AI review via ${reviewBin} (attempt ${attempt}/${maxRetries + 1})...`);
+    const result = runCmd(reviewBin, args, {
       cwd,
-      timeout: timeoutSeconds * 1000,
+      timeout: (timeoutSeconds + 30) * 1000,
     });
 
     if (result.error) {
       if (result.error.code === 'ENOENT') {
         throw new Error(
-          `Gemini CLI executable not found: "${geminiBin}". Set GEMINI_BIN in ~/.config/ai-code-review.env or install Gemini CLI on runner PATH.`,
+          `Reviewer CLI executable not found: "${reviewBin}". Set REVIEW_BIN in ~/.config/ai-code-review.env or add agy to runner PATH.`,
         );
       }
       lastError = result.error;
       console.warn(`Attempt ${attempt} failed: ${result.error.message}`);
     } else if (result.status !== 0) {
-      lastError = new Error(`Gemini CLI exited with status ${result.status}: ${(result.stderr ?? '').trim()}`);
+      lastError = new Error(`${reviewBin} exited with status ${result.status}: ${(result.stderr ?? '').trim()}`);
       console.warn(`Attempt ${attempt} failed: ${lastError.message}`);
     } else {
       try {
@@ -180,11 +213,13 @@ function main() {
   const summaryPath = process.env.GITHUB_STEP_SUMMARY || '';
 
   const localCfg = loadLocalConfig();
-  const geminiBin = localCfg.GEMINI_BIN || process.env.GEMINI_BIN || 'gemini';
+  const reviewBin = localCfg.REVIEW_BIN || localCfg.GEMINI_BIN || process.env.REVIEW_BIN || 'agy';
   const geminiModel = localCfg.GEMINI_MODEL || process.env.GEMINI_MODEL || '';
-  const geminiThinkingLabel =
-    localCfg.GEMINI_THINKING_LABEL || localCfg.GEMINI_THINKING_LEVEL || process.env.GEMINI_THINKING_LEVEL || 'settings.json';
-  const approvalMode = localCfg.GEMINI_APPROVAL_MODE || process.env.GEMINI_APPROVAL_MODE || '';
+  const effort = localCfg.GEMINI_THINKING_LEVEL || localCfg.AGY_EFFORT || process.env.GEMINI_THINKING_LEVEL || '';
+  const geminiThinkingLabel = effort || 'default';
+  const mode = localCfg.AGY_MODE || process.env.AGY_MODE || '';
+  const useSandbox = (localCfg.AGY_SANDBOX ?? process.env.AGY_SANDBOX ?? 'true') !== 'false';
+  const skipPermissions = (localCfg.AGY_SKIP_PERMISSIONS ?? process.env.AGY_SKIP_PERMISSIONS ?? 'false') === 'true';
   const maxRetries = Number.parseInt(localCfg.MAX_RETRIES || process.env.MAX_RETRIES || '2', 10);
   const timeoutSeconds = Number.parseInt(
     localCfg.ATTEMPT_TIMEOUT_SECONDS || process.env.ATTEMPT_TIMEOUT_SECONDS || '300',
@@ -301,10 +336,13 @@ function main() {
   const ruleGroups = Array.isArray(ruleJson.groups) ? ruleJson.groups : [];
 
   const prompt = buildPrompt({ diffBase, headSha, reviewType, preview, ruleGroups });
-  const review = runGeminiWithRetry({
-    geminiBin,
+  const review = runReviewerWithRetry({
+    reviewBin,
     model: geminiModel,
-    approvalMode,
+    effort,
+    mode,
+    skipPermissions,
+    useSandbox,
     prompt,
     cwd: prWorkspace,
     maxRetries: Number.isFinite(maxRetries) ? maxRetries : 2,
