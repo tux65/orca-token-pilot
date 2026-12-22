@@ -140,6 +140,15 @@ export class MonthlyHistoryStore {
       }
     }
 
+    // Remove months that no longer contain any sessions (e.g. provider disabled)
+    for (const existingMonth of Object.keys(current.months)) {
+      if (!grouped.has(existingMonth)) {
+        await deleteChunkedKey(this.storage, monthStorageKey(existingMonth))
+        delete nextMonths[existingMonth]
+        manifestDirty = true
+      }
+    }
+
     const prevObs = JSON.stringify(current.observedOrca ?? [])
     const nextObs = JSON.stringify(observedOrca)
     if (prevObs !== nextObs) manifestDirty = true

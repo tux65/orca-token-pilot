@@ -1986,18 +1986,23 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     }
   }
 
+  let prunedBeforeMs = 0
+
+  function getStatsSessions(): typeof lastScannedSessions {
+    const base = lastScannedSessions.length > 0 ? lastScannedSessions : scanner.getSessions()
+    return prunedBeforeMs > 0 ? base.filter((s) => s.updatedAtMs >= prunedBeforeMs) : base
+  }
+
   disposables.push(
     orca.panels.handle('stats.query', async (input) => {
-      const sessions = lastScannedSessions.length > 0 ? lastScannedSessions : scanner.getSessions()
-      const res = queryStats(sessions, scanner.getJournalIndex(), pricing, runtime, input)
+      const res = queryStats(getStatsSessions(), scanner.getJournalIndex(), pricing, runtime, input)
       return sanitizeJsonValue(res)
     })
   )
 
   disposables.push(
     orca.panels.handle('stats.export', async (input) => {
-      const sessions = lastScannedSessions.length > 0 ? lastScannedSessions : scanner.getSessions()
-      const built = buildStatsExport(sessions, scanner.getJournalIndex(), pricing, runtime, input)
+      const built = buildStatsExport(getStatsSessions(), scanner.getJournalIndex(), pricing, runtime, input)
       const exportId = crypto.randomBytes(6).toString('hex')
       if (built.chunks.length > 1) {
         const now = Date.now()
@@ -2053,8 +2058,11 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     orca.panels.handle('storage.prune', async ({ olderThanMonths }) => {
       const months = Math.max(1, Math.min(120, Math.round(olderThanMonths || 6)))
       const cutoff = new Date()
+      cutoff.setUTCDate(1)
+      cutoff.setUTCHours(0, 0, 0, 0)
       cutoff.setUTCMonth(cutoff.getUTCMonth() - months)
       const cutoffKey = cutoff.toISOString().slice(0, 7)
+      prunedBeforeMs = Math.max(prunedBeforeMs, cutoff.getTime())
       return sanitizeJsonValue(
         await monthlyHistory.pruneMonthsBefore(cutoffKey, defaultStatsScope, getSkillHistoryBytes())
       )

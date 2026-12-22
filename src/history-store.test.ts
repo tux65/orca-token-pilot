@@ -153,3 +153,29 @@ test('getStorageInfo sums bytes accurately and pruneMonthsBefore removes older m
   assert.equal(after.sessionCount, 1)
   assert.equal(after.months[0].month, '2026-12')
 })
+
+test('persistDirtyMonths removes month partitions when all sessions in that month are gone', async () => {
+  const { storage } = createMemoryStorage()
+  const store = new MonthlyHistoryStore(storage)
+  const jan = Date.UTC(2026, 0, 15, 12, 0)
+  const dec = Date.UTC(2026, 11, 20, 12, 0)
+
+  await store.persistDirtyMonths(
+    {
+      '/a/jan.jsonl': makeSummary('jan1', jan, jan),
+      '/a/dec.jsonl': makeSummary('dec1', dec, dec)
+    },
+    []
+  )
+  // Re-persist with only December (e.g. January's provider was disabled)
+  await store.persistDirtyMonths(
+    {
+      '/a/dec.jsonl': makeSummary('dec1', dec, dec)
+    },
+    []
+  )
+
+  const info = await store.getStorageInfo('worktree', 0)
+  assert.equal(info.monthCount, 1)
+  assert.equal(info.months[0].month, '2026-12')
+})

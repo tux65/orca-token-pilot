@@ -346,16 +346,6 @@ async function loadMoreAgentSessions(): Promise<void> {
     if (tab === 'stats') render()
   }
 }
-function modelColor(agentName: string, modelLabel: string): string {
-  const m = modelLabel.toLowerCase()
-  if (m.includes('opus')) return '#fb7185'
-  if (m.includes('sonnet')) return '#f97316'
-  if (m.includes('haiku')) return '#fbbf24'
-  if (m.includes('gpt') || m.includes('codex') || /^o[134]/.test(m)) return '#10b981'
-  if (m.includes('gemini')) return '#38bdf8'
-  if (m.includes('antigravity')) return '#a855f7'
-  return agentColor(agentName)
-}
 function formatShortTime(ms: number): string {
   if (!ms) return '—'
   const d = new Date(ms)
@@ -861,7 +851,8 @@ root.addEventListener('mouseover', event => {
   if (wtBadge) {
     const rect = wtBadge.getBoundingClientRect()
     wtPopover.innerHTML = `Project: <b>${esc(wtBadge.dataset.wtProject || '—')}</b> · Worktree: <b>${esc(wtBadge.dataset.wtName || '')}</b>`
-    wtPopover.style.top = `${Math.max(4, rect.top - 28)}px`
+    const topPos = rect.top < 36 ? rect.bottom + 6 : rect.top - 28
+    wtPopover.style.top = `${Math.max(4, topPos)}px`
     wtPopover.style.right = `${Math.max(4, window.innerWidth - rect.right)}px`
     wtPopover.hidden = false
     return
@@ -954,9 +945,11 @@ root.addEventListener('click', async event => {
     try {
       const { startMs, endMs } = exportRangeBounds()
       const scope: ScopeMode = exportScope === 'all' || exportScope === 'select' ? 'all' : 'worktree'
+      const selectedProj = exportProjectKey || root.querySelector<HTMLSelectElement>('[data-export-field="project"]')?.value || ''
+      const selectedBot = exportBotKey || root.querySelector<HTMLSelectElement>('[data-export-field="botKey"]')?.value || ''
       const filters = {
-        ...(exportScope === 'select' && exportProjectKey ? { projectKeys: [exportProjectKey] } : {}),
-        ...(exportBotMode === 'custom' && exportBotKey ? { botKeys: [exportBotKey] } : {})
+        ...(exportScope === 'select' && selectedProj ? { projectKeys: [selectedProj] } : {}),
+        ...(exportBotMode === 'custom' && selectedBot ? { botKeys: [selectedBot] } : {})
       }
       const first = await window.orca.plugin.request('stats.export', {
         scope,
@@ -1056,9 +1049,21 @@ root.addEventListener('change', event => {
   if (picker.matches('[data-export-field]')) {
     const f = picker.dataset.exportField
     if (f === 'range') { exportRange = picker.value as typeof exportRange; render() }
-    else if (f === 'scope') { exportScope = picker.value as typeof exportScope; render() }
+    else if (f === 'scope') {
+      exportScope = picker.value as typeof exportScope
+      if (exportScope === 'select' && !exportProjectKey) {
+        exportProjectKey = statsResult?.availableFilters.projects[0]?.key ?? ''
+      }
+      render()
+    }
     else if (f === 'project') exportProjectKey = picker.value
-    else if (f === 'botMode') { exportBotMode = picker.value as typeof exportBotMode; render() }
+    else if (f === 'botMode') {
+      exportBotMode = picker.value as typeof exportBotMode
+      if (exportBotMode === 'custom' && !exportBotKey) {
+        exportBotKey = statsResult?.availableFilters.bots[0]?.key ?? ''
+      }
+      render()
+    }
     else if (f === 'botKey') exportBotKey = picker.value
     else if (f === 'content') exportContent = picker.value as StatsExportContent
     else if (f === 'format') exportFormat = picker.value as StatsExportFormat
@@ -1133,7 +1138,7 @@ function acceptSnapshot(next: DashboardSnapshot): void {
   failure = ''
   if (projectChanged) { closedSkills.clear(); allSkills=false; confirmReset=null; resetMessage=null; if (tab === 'stats') void refreshStats() }
   if (workspaceChanged) { closedGroups.clear(); openDoneGroups.clear(); closedSubagents.clear(); selectedAgentKey=null; detailAgent=null }
-  if (projectChanged || workspaceChanged || tab === 'live' || tab === 'stats' || quotasChanged || skillsChanged) render()
+  if (projectChanged || workspaceChanged || tab === 'live' || quotasChanged || skillsChanged) render()
 }
 async function refresh(): Promise<void> {if(refreshing)return;refreshing=true;try{acceptSnapshot(await window.orca.plugin.request('dashboard.get',{forceScan:false,locale:'en'}))}catch(e){failure=String(e);if(!snapshot)render()}finally{refreshing=false}}
 window.orca.plugin.on('dashboard.updated', acceptSnapshot)
