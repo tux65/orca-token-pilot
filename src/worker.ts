@@ -1,5 +1,7 @@
 import { applyOrchestrationParents, readOrchestrationParents } from './orchestration-parents'
+import { MonthlyHistoryStore } from './history-store'
 import { emptyHistory, importHistory, parseHistory } from './history'
+import { buildStatsExport, queryStats } from './stats-query'
 import {
   AntigravitySkillTracker,
   defaultAntigravityDbPath,
@@ -835,6 +837,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   const pricing = new PricingEngine()
   const quotas = new QuotaEngine(customQuotaEngineOptionsForTests ?? undefined)
   const scanner = new TranscriptScanner()
+  const monthlyHistory = new MonthlyHistoryStore(orca.storage)
+  let defaultStatsScope: ScopeMode = 'worktree'
 
   async function loadProjectCutoffs(key: string): Promise<Map<string, number>> {
     const cutoffs = new Map<string, number>()
@@ -1093,6 +1097,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       if (Number.isFinite(quotaPct) && quotaPct >= 0 && quotaPct <= 100) {
         quotaAlertPercent = Math.round(quotaPct)
       }
+      defaultStatsScope = all.defaultStatsScope === 'all' ? 'all' : 'worktree'
       const disabled = new Set<AgentKind>()
       for (const [agent, key] of AGENT_ENABLE_SETTING) {
         if (all[key] === false) disabled.add(agent)
@@ -1487,13 +1492,18 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   let histPersistChain: Promise<void> = Promise.resolve()
   const histPersister = createHistoricalCachePersister({
     hasDirty: () => scanner.hasDirtyHistoricalCache(),
-    consumeSnapshot: (now) => scanner.consumeHistoricalCacheSnapshot(now, [...statsCutoffs.values()].sort((a, b) => a - b)),
+    consumeSnapshot: (now) => {
+      const snap = scanner.exportArchivedFilesSnapshot(now, [...statsCutoffs.values()].sort((a, b) => a - b))
+      return snap ? (snap as unknown as ReturnType<typeof scanner.consumeHistoricalCacheSnapshot>) : null
+    },
     markDirty: () => scanner.markHistoricalCacheDirty(),
     writeStorage: async (payload) => {
-      await orca.storage.set(
-        HISTORICAL_CACHE_STORAGE_KEY,
-        payload as import('orca/worker').JsonValue
-      )
+      const snap = payload as unknown as {
+        files: Record<string, import('./scanner').CachedFileSummary>
+        observedOrca: string[]
+        skipped: Record<string, import('./scanner').CachedSkippedEntry>
+      }
+      await monthlyHistory.persistDirtyMonths(snap.files, snap.observedOrca, snap.skipped)
     },
     cleanupLegacy: () => {
       void orca.storage.delete(LEGACY_HISTORICAL_CACHE_STORAGE_KEY).catch(() => {
@@ -1853,15 +1863,27 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
   let hadQuotaCache = false
   try {
-    const [cachedPricing, cachedHist, cachedQuotas] = await Promise.all([
+    const [cachedPricing, cachedQuotas] = await Promise.all([
       orca.storage.get(PRICING_STORAGE_KEY),
-      orca.storage.get(HISTORICAL_CACHE_STORAGE_KEY),
       orca.storage.get(QUOTAS_STORAGE_KEY)
     ])
     if (cachedPricing) pricing.loadFromCache(cachedPricing)
-    if (cachedHist) scanner.hydrateHistoricalCache(cachedHist)
     if (cachedQuotas) quotas.loadFromCache(cachedQuotas)
     hadQuotaCache = Boolean(cachedQuotas)
+
+    await monthlyHistory.migrateFromV7(HISTORICAL_CACHE_STORAGE_KEY).catch((err) => {
+      orca.log(`history v7->v8 migration failed: ${err instanceof Error ? err.message : String(err)}`)
+    })
+    await monthlyHistory.verifyAndHealManifest().catch((err) => {
+      orca.log(`history manifest verify failed: ${err instanceof Error ? err.message : String(err)}`)
+    })
+    const hydrated = await monthlyHistory.loadAllForRange(null, null)
+    if (Object.keys(hydrated.files).length > 0 || (hydrated.observedOrca?.length ?? 0) > 0) {
+      scanner.hydrateHistoricalCache(hydrated)
+    } else {
+      const legacyHist = await orca.storage.get(HISTORICAL_CACHE_STORAGE_KEY)
+      if (legacyHist) scanner.hydrateHistoricalCache(legacyHist)
+    }
   } catch {
     // Proceed cleanly on cold start
   }
@@ -1948,6 +1970,102 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
         now
       )
       return sanitizeJsonValue({ generatedAt: now, agent })
+    })
+  )
+
+  const exportChunkCache = new Map<
+    string,
+    { filename: string; mimeType: string; chunks: string[]; createdAt: number }
+  >()
+
+  function getSkillHistoryBytes(): number {
+    try {
+      return Buffer.byteLength(JSON.stringify(skillHistory), 'utf8')
+    } catch {
+      return 0
+    }
+  }
+
+  let prunedBeforeMs = 0
+
+  function getStatsSessions(): typeof lastScannedSessions {
+    const base = lastScannedSessions.length > 0 ? lastScannedSessions : scanner.getSessions()
+    return prunedBeforeMs > 0 ? base.filter((s) => s.updatedAtMs >= prunedBeforeMs) : base
+  }
+
+  disposables.push(
+    orca.panels.handle('stats.query', async (input) => {
+      const res = queryStats(getStatsSessions(), scanner.getJournalIndex(), pricing, runtime, input)
+      return sanitizeJsonValue(res)
+    })
+  )
+
+  disposables.push(
+    orca.panels.handle('stats.export', async (input) => {
+      const built = buildStatsExport(getStatsSessions(), scanner.getJournalIndex(), pricing, runtime, input)
+      const exportId = crypto.randomBytes(6).toString('hex')
+      if (built.chunks.length > 1) {
+        const now = Date.now()
+        for (const [k, v] of exportChunkCache.entries()) {
+          if (now - v.createdAt > 5 * 60_000) exportChunkCache.delete(k)
+        }
+        if (exportChunkCache.size >= 5) {
+          const oldestKey = exportChunkCache.keys().next().value
+          if (oldestKey) exportChunkCache.delete(oldestKey)
+        }
+        exportChunkCache.set(exportId, {
+          filename: built.filename,
+          mimeType: built.mimeType,
+          chunks: built.chunks,
+          createdAt: now
+        })
+      }
+      return sanitizeJsonValue({
+        filename: built.filename,
+        mimeType: built.mimeType,
+        data: built.chunks[0] ?? '',
+        ...(built.chunks.length > 1 ? { exportId } : {}),
+        chunkIndex: 0,
+        totalChunks: built.chunks.length
+      })
+    })
+  )
+
+  disposables.push(
+    orca.panels.handle('stats.exportChunk', async ({ exportId, chunkIndex }) => {
+      const entry = exportChunkCache.get(exportId)
+      if (!entry || chunkIndex < 0 || chunkIndex >= entry.chunks.length) {
+        throw new Error('Export chunk expired or invalid')
+      }
+      return sanitizeJsonValue({
+        filename: entry.filename,
+        mimeType: entry.mimeType,
+        data: entry.chunks[chunkIndex],
+        exportId,
+        chunkIndex,
+        totalChunks: entry.chunks.length
+      })
+    })
+  )
+
+  disposables.push(
+    orca.panels.handle('storage.info', async () => {
+      return sanitizeJsonValue(await monthlyHistory.getStorageInfo(defaultStatsScope, getSkillHistoryBytes()))
+    })
+  )
+
+  disposables.push(
+    orca.panels.handle('storage.prune', async ({ olderThanMonths }) => {
+      const months = Math.max(1, Math.min(120, Math.round(olderThanMonths || 6)))
+      const cutoff = new Date()
+      cutoff.setUTCDate(1)
+      cutoff.setUTCHours(0, 0, 0, 0)
+      cutoff.setUTCMonth(cutoff.getUTCMonth() - months)
+      const cutoffKey = cutoff.toISOString().slice(0, 7)
+      prunedBeforeMs = Math.max(prunedBeforeMs, cutoff.getTime())
+      return sanitizeJsonValue(
+        await monthlyHistory.pruneMonthsBefore(cutoffKey, defaultStatsScope, getSkillHistoryBytes())
+      )
     })
   )
 

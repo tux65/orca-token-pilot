@@ -11,7 +11,9 @@ export interface LiveTreeNode {
 
 export interface LiveWorkspaceGroup {
   key: string
+  projectName: string | null
   workspaceName: string
+  workspacePath: string | null
   activeCount: number
   active: LiveTreeNode[]
   done: LiveTreeNode[]
@@ -40,7 +42,9 @@ export function buildLiveWorkspaceGroups(
 
   return [...groups.values()].map((group) => {
     const key = group[0].workspacePath || group[0].workspaceName
+    const projectName = group.find((c) => c.projectName)?.projectName ?? null
     const workspaceName = group[0].workspaceName
+    const workspacePath = group.find((c) => c.workspacePath)?.workspacePath ?? null
     const activeCount = group.filter((a) => a.state !== 'done').length
     const keys = new Set(group.map((a) => a.sessionKey))
     const childrenByParent = new Map<string, LiveAgentCard[]>()
@@ -144,7 +148,9 @@ export function buildLiveWorkspaceGroups(
     const partitioned = partitionWorkers(roots, new Set<string>(), false)
     return {
       key,
+      projectName,
       workspaceName,
+      workspacePath,
       activeCount,
       active: partitioned.active,
       done: partitioned.done,

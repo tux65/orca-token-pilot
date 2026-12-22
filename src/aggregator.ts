@@ -759,7 +759,7 @@ function mergeProvenanceSignals(
   return Object.keys(merged).length > 0 ? merged : undefined
 }
 
-interface EnrichedSession {
+export interface EnrichedSession {
   state: SessionTranscriptState
   usageTurns: ReadonlyMap<string, ParsedTurnUsage>
   mergedOrcaObserved?: boolean
@@ -769,6 +769,7 @@ interface EnrichedSession {
   projectName: string | null
   workspacePath: string | null
   workspaceName: string
+  branch: string | null
   botName: string | null
   provenance: ResolvedProvenance
   modelLabel: string
@@ -929,9 +930,9 @@ function resolveProjectAndWorktree(
   sessionPath: string | null,
   indexedWorkspaces: IndexedWorkspace[],
   homeNorm: string | null
-): { projectName: string | null; workspaceName: string } {
+): { projectName: string | null; workspaceName: string; branch: string | null } {
   if (!sessionPath) {
-    return { projectName: null, workspaceName: 'local' }
+    return { projectName: null, workspaceName: 'local', branch: null }
   }
   const sNorm = normalizeFsPath(sessionPath)
   if (sNorm) {
@@ -939,7 +940,8 @@ function resolveProjectAndWorktree(
       if (sNorm === w.normPath || sNorm.startsWith(w.normPath + path.sep)) {
         return {
           projectName: w.project,
-          workspaceName: w.name
+          workspaceName: w.name,
+          branch: w.branch ?? null
         }
       }
     }
@@ -953,7 +955,7 @@ function resolveProjectAndWorktree(
   const projectName =
     !isHomeDir && parentBase && !ignoredParents.has(parentBase) ? parentBase : null
 
-  return { projectName, workspaceName: base }
+  return { projectName, workspaceName: base, branch: null }
 }
 
 interface SpawnedSubagentIndex {
@@ -1137,7 +1139,7 @@ function enrichSessions(
     const jMeta = sessionMetadata(journal, st)
     const liveAgent = liveBySessionKey.get(`${st.agent}:${st.sessionId}`)
     const workspacePath = liveAgent?.workspacePath || jMeta?.workspacePath || st.cwd || null
-    const { projectName, workspaceName } = resolveProjectAndWorktree(
+    const { projectName, workspaceName, branch } = resolveProjectAndWorktree(
       workspacePath,
       indexedWorkspaces,
       homeNorm
@@ -1207,6 +1209,7 @@ function enrichSessions(
       projectName,
       workspacePath,
       workspaceName,
+      branch,
       botName: null,
       provenance: { bucket: 'cli', client: 'cli', label: 'CLI' },
       modelLabel,
@@ -1870,6 +1873,82 @@ function aggregatePeriod(
   }
 }
 
+export interface PreparedStatsSessions {
+  enrichedAll: EnrichedSession[]
+  projectSessions: EnrichedSession[]
+  enabledAgents: AgentKind[]
+  indexedWorkspaces: IndexedWorkspace[]
+  knownWorkspaces: KnownOrcaWorkspace[]
+  focusedProject: string | null
+  focusedProjectId: string | null
+}
+
+export function prepareStatsSessions(
+  rawSessions: SessionTranscriptState[],
+  journal: JournalIndex,
+  pricing: PricingEngine,
+  runtime: WorkspaceRuntimeContext
+): PreparedStatsSessions {
+  runtime = withoutDisabledLiveAgents(runtime)
+  const disabledAgents = runtime.disabledAgents
+  const enabledAgents = ALL_AGENTS.filter((a) => !disabledAgents?.has(a))
+  const knownWorkspaces = runtime.knownWorkspaces ?? []
+  const indexedWorkspaces = indexKnownWorkspaces(knownWorkspaces)
+  const liveBySessionKey = indexLiveAgents(runtime.liveAgents)
+  const enrichedAll = enrichSessions(
+    rawSessions,
+    journal,
+    pricing,
+    indexedWorkspaces,
+    liveBySessionKey,
+    rawSessions,
+    {
+      botByWorkspacePath: runtime.botByWorkspacePath,
+      liveAgents: runtime.liveAgents,
+      homeDir: runtime.homeDir,
+      orcaAppDirs: runtime.orcaAppDirs,
+      statsCutoffs: runtime.statsCutoffs
+    }
+  )
+  const focusedPathNorm = normalizeFsPath(runtime.focusedPath)
+  const matchedFocusedWs =
+    (runtime.focusedId
+      ? indexedWorkspaces.find((w) => w.id === runtime.focusedId)
+      : undefined) ??
+    (focusedPathNorm
+      ? indexedWorkspaces.find(
+          (w) => focusedPathNorm === w.normPath || focusedPathNorm.startsWith(w.normPath + path.sep)
+        )
+      : undefined)
+  const focusedKnownWorkspace = knownWorkspaces.find(
+    (w) =>
+      (runtime.focusedId && w.id === runtime.focusedId) ||
+      (focusedPathNorm && normalizeFsPath(w.path) === focusedPathNorm)
+  )
+  const focusedProject = focusedKnownWorkspace?.project?.trim() || runtime.focusedProject || null
+  const focusedProjectId = focusedKnownWorkspace?.projectId ?? null
+  const projectPaths = focusedProjectId
+    ? knownWorkspaces
+        .filter((w) => w.projectId === focusedProjectId)
+        .map((w) => normalizeFsPath(w.path))
+        .filter((p): p is string => !!p)
+    : focusedPathNorm
+      ? [focusedPathNorm]
+      : []
+  const projectSessions = enrichedAll.filter((s) =>
+    projectPaths.some((projectPath) => isSameOrChildWorktreePath(s.workspacePath, projectPath))
+  )
+  return {
+    enrichedAll,
+    projectSessions,
+    enabledAgents,
+    indexedWorkspaces,
+    knownWorkspaces,
+    focusedProject,
+    focusedProjectId
+  }
+}
+
 export function buildDashboardSnapshot(
   rawSessions: SessionTranscriptState[],
   journal: JournalIndex,
@@ -1967,6 +2046,7 @@ export function buildDashboardSnapshot(
       projectName: s.projectName,
       workspaceName: s.workspaceName,
       workspacePath: s.workspacePath,
+      branch: s.branch,
       botName: s.botName ?? resolveWorkspaceBotName(s.workspacePath, runtime.botByWorkspacePath),
       provenanceBucket: s.provenance.bucket,
       provenanceClient: s.provenance.client,
@@ -2706,6 +2786,7 @@ function buildLiveAgentCards(params: {
         projectName: matchedSession.projectName,
         workspaceName: matchedSession.workspaceName,
         workspacePath: matchedSession.workspacePath,
+        branch: matchedSession.branch,
         botName: resolveSessionBotName(
           sKey,
           matchedSession.workspacePath ?? termWsPath,
@@ -2756,6 +2837,7 @@ function buildLiveAgentCards(params: {
         projectName: resolvedWs.projectName,
         workspaceName: resolvedWs.workspaceName,
         workspacePath: termWsPath,
+        branch: resolvedWs.branch,
         botName: resolveWorkspaceBotName(termWsPath, runtime.botByWorkspacePath),
         provenanceBucket: 'orca',
         provenanceClient: 'orca',
@@ -2823,6 +2905,7 @@ function buildLiveAgentCards(params: {
       projectName: s.projectName,
       workspaceName: s.workspaceName,
       workspacePath: s.workspacePath,
+      branch: s.branch,
       botName: resolveSessionBotName(
         sKey,
         s.workspacePath,
@@ -2993,6 +3076,7 @@ export function pollSingleLiveAgent(
     projectName: fallback.projectName,
     workspaceName: fallback.workspaceName,
     workspacePath: fallback.workspacePath,
+    branch: fallback.branch,
     botName: resolveSessionBotName(
       sKey,
       fallback.workspacePath,

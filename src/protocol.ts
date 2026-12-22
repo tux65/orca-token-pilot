@@ -144,6 +144,7 @@ export interface LiveAgentCard {
   projectName: string | null
   workspaceName: string
   workspacePath: string | null
+  branch?: string | null
   /** Orcabot owner name for the local workspace, when attributed via `orca worktree ps`. */
   botName?: string | null
   /** Coarse usage source provenance bucket (`orca` | `external` | `cli`). */
@@ -180,6 +181,7 @@ export interface WorktreeSessionItem {
   projectName: string | null
   workspaceName: string
   workspacePath: string | null
+  branch?: string | null
   /** Orcabot owner name for the local workspace, when attributed via `orca worktree ps`. */
   botName?: string | null
   /** Coarse usage source provenance bucket (`orca` | `external` | `cli`). */
@@ -490,11 +492,182 @@ export interface LiveAgentPollResult {
   agent: LiveAgentCard | null
 }
 
+export type StatsGroupBy = 'hierarchy' | 'bot' | 'agent' | 'model'
+
+export type StatsExportFormat = 'csv' | 'json' | 'markdown'
+
+export type StatsExportContent = 'summary' | 'sessions'
+
+export interface StatsFilterSet {
+  projectKeys?: string[]
+  worktreeKeys?: string[]
+  botKeys?: string[]
+  agents?: AgentKind[]
+  models?: string[]
+}
+
+export interface StatsQueryInput {
+  scope: ScopeMode
+  projectId?: string | null
+  startMs: number | null
+  endMs: number | null
+  groupBy: StatsGroupBy
+  filters?: StatsFilterSet
+  sessionOffset?: number
+  sessionLimit?: number
+}
+
+export interface AgentHierarchyNode {
+  agent: AgentKind
+  providerLabel: string
+  modelLabel: string
+  sessionCount: number
+  subagentCount: number
+  agentCount: number
+  tokens: TokenBreakdown
+  sharePercent: number
+}
+
+export interface WorktreeHierarchyNode {
+  worktreeKey: string
+  workspaceName: string
+  workspacePath: string | null
+  botName: string | null
+  botKey: string
+  sessionCount: number
+  subagentCount: number
+  agentCount: number
+  tokens: TokenBreakdown
+  sharePercent: number
+  agents: AgentHierarchyNode[]
+}
+
+export interface ProjectHierarchyNode {
+  projectKey: string
+  projectName: string
+  worktreeCount: number
+  sessionCount: number
+  subagentCount: number
+  agentCount: number
+  tokens: TokenBreakdown
+  sharePercent: number
+  worktrees: WorktreeHierarchyNode[]
+}
+
+export interface StatsFilterOptions {
+  projects: Array<{ key: string; label: string }>
+  worktrees: Array<{ key: string; label: string }>
+  bots: Array<{ key: string; label: string }>
+  agents: AgentKind[]
+  models: string[]
+}
+
+export interface StatsSessionCard {
+  sessionKey: string
+  parentSessionKey: string | null
+  agent: AgentKind
+  providerLabel: string
+  modelLabel: string
+  reasoningLevels: string[]
+  title: string
+  projectName: string
+  workspaceName: string
+  worktreeKey: string
+  branch?: string | null
+  botName: string | null
+  botKey: string
+  isSubagent: boolean
+  updatedAt: number
+  cacheHitPercent: number | null
+  tokens: TokenBreakdown
+}
+
+export interface StatsQueryResult {
+  generatedAt: number
+  scope: ScopeMode
+  startMs: number | null
+  endMs: number | null
+  groupBy: StatsGroupBy
+  tokens: TokenBreakdown
+  tps: TpsStats
+  projectCount: number
+  worktreeCount: number
+  sessionCount: number
+  subagentCount: number
+  agentCount: number
+  buckets: TimeBucket[]
+  hierarchy: ProjectHierarchyNode[]
+  sessions: StatsSessionCard[]
+  sessionsTotal: number
+  byBot: BotSummaryRow[]
+  byAgent: AgentSummaryRow[]
+  byModel: ModelSummaryRow[]
+  availableFilters: StatsFilterOptions
+}
+
+export interface StatsExportInput {
+  scope: ScopeMode
+  projectId?: string | null
+  startMs: number | null
+  endMs: number | null
+  filters?: StatsFilterSet
+  content: StatsExportContent
+  format: StatsExportFormat
+}
+
+export interface StatsExportResult {
+  filename: string
+  mimeType: string
+  data: string
+  exportId?: string
+  chunkIndex: number
+  totalChunks: number
+}
+
+export interface MonthStorageSummary {
+  month: string
+  bytes: number
+  sessionCount: number
+  minTs: number
+  maxTs: number
+}
+
+export interface StorageInfo {
+  totalBytes: number
+  historyBytes: number
+  manifestBytes: number
+  skillHistoryBytes: number
+  sessionCount: number
+  monthCount: number
+  months: MonthStorageSummary[]
+  defaultStatsScope: ScopeMode
+}
+
 declare module 'orca' {
   interface PluginRequests {
     'dashboard.get': {
       input: { forceScan?: boolean; locale?: string }
       output: DashboardSnapshot
+    }
+    'stats.query': {
+      input: StatsQueryInput
+      output: StatsQueryResult
+    }
+    'stats.export': {
+      input: StatsExportInput
+      output: StatsExportResult
+    }
+    'stats.exportChunk': {
+      input: { exportId: string; chunkIndex: number }
+      output: StatsExportResult
+    }
+    'storage.info': {
+      input: Record<string, never>
+      output: StorageInfo
+    }
+    'storage.prune': {
+      input: { olderThanMonths: number }
+      output: StorageInfo
     }
     'stats.reset': {
       input: { projectId: string }
