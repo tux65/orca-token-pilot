@@ -282,7 +282,7 @@ test('renderPrSummary renders minimal Pr Dog template, preserves metacharacters,
   assert.ok(!rendered.includes('token'));
 });
 
-test('renderJobSummary includes model, effort, and token metrics alongside dashboard fields', () => {
+test('renderJobSummary includes dashboard fields and omits model, effort, and token metrics', () => {
   const md = renderJobSummary({
     repo: 'acme/repo',
     prNumber: '42',
@@ -302,10 +302,14 @@ test('renderJobSummary includes model, effort, and token metrics alongside dashb
     summary: 'Looks clean overall.',
   });
 
+  assert.ok(md.includes('## Pr Dog Dashboard'));
   assert.ok(md.includes('acme/repo'));
   assert.ok(md.includes('#42'));
-  assert.ok(md.includes('gemini-review-high'));
-  assert.ok(md.includes('HIGH'));
-  assert.ok(md.includes('1500'));
   assert.ok(md.includes('2.5/10'));
+  assert.ok(!md.includes('gemini-review-high'));
+  assert.ok(!md.includes('HIGH'));
+  assert.ok(!md.includes('1500'));
+  assert.ok(!md.includes('Model'));
+  assert.ok(!md.includes('Thinking Level'));
+  assert.ok(!md.includes('Tokens'));
 });

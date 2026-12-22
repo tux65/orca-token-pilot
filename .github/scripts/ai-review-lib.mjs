@@ -360,11 +360,6 @@ export function renderPrSummary(template, data) {
 }
 
 export function renderJobSummary(data) {
-  const stats = data.stats ?? {};
-  const tokenText =
-    stats.totalTokens !== null && stats.totalTokens !== undefined
-      ? `${stats.totalTokens} (prompt: ${stats.promptTokens ?? 'n/a'}, completion: ${stats.completionTokens ?? 'n/a'})`
-      : 'n/a';
   const totalFiles = data.totalFiles ?? 0;
   const reviewedFiles = data.reviewedFiles ?? 0;
   const coveragePct = totalFiles > 0 ? Math.round((reviewedFiles / totalFiles) * 100) : 100;
@@ -380,9 +375,6 @@ export function renderJobSummary(data) {
     `| **Review Type** | \`${data.reviewType}\` |`,
     `| **Reviewed Commit SHA** | \`${data.headSha}\` |`,
     `| **File Coverage** | ${reviewedFiles}/${totalFiles} (${coveragePct}%) |`,
-    `| **Model** | \`${data.model || 'n/a'}\` |`,
-    `| **Thinking Level** | \`${data.thinkingLevel || 'n/a'}\` |`,
-    `| **Tokens** | ${tokenText} |`,
     `| **Duration** | ${data.durationSeconds ?? 0}s |`,
     `| **Findings** | ${(data.inlineCount ?? 0) + (data.summaryOnlyCount ?? 0)} total (${data.inlineCount ?? 0} inline / ${data.summaryOnlyCount ?? 0} summary, ${data.newCommentsCount ?? 0} new) |`,
     '',

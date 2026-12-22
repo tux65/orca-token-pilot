@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   computeRiskScore,
   dedupeInlineFindings,
@@ -80,7 +80,20 @@ function sleepMs(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-function buildPrompt({ diffBase, headSha, reviewType, preview, ruleGroups }) {
+const MAX_INLINE_DIFF_CHARS = 120_000;
+
+function appendPrivateMetrics(record) {
+  try {
+    const metricsPath = join(homedir(), '.local', 'state', 'pr-dog', 'metrics.jsonl');
+    mkdirSync(dirname(metricsPath), { recursive: true, mode: 0o700 });
+    appendFileSync(metricsPath, `${JSON.stringify(record)}\n`, { mode: 0o600 });
+    chmodSync(metricsPath, 0o600);
+  } catch (err) {
+    console.warn(`Could not write local metrics file: ${err.message}`);
+  }
+}
+
+function buildPrompt({ diffBase, headSha, reviewType, preview, ruleGroups, diffText }) {
   const filesSummary = (preview.reviewable_files ?? [])
     .map((f) => `- ${f.path} (${f.status}, +${f.insertions}/-${f.deletions})`)
     .join('\n');
@@ -89,9 +102,15 @@ function buildPrompt({ diffBase, headSha, reviewType, preview, ruleGroups }) {
     .map((g) => `### Rule Group ${g.group_id}: ${(g.files ?? []).join(', ')}\n${g.rule ?? ''}`)
     .join('\n\n');
 
+  const rawDiff = String(diffText ?? '');
+  const isTruncated = rawDiff.length > MAX_INLINE_DIFF_CHARS;
+  const embeddedDiff = isTruncated ? rawDiff.slice(0, MAX_INLINE_DIFF_CHARS) : rawDiff;
+
   return [
-    `Use the open-code-review-delegate skill workflow to review git diff range ${diffBase}..${headSha} (review type: ${reviewType}).`,
-    'Always run git with --no-pager diff --no-ext-diff --no-textconv --no-color.',
+    `Review git diff range ${diffBase}..${headSha} (review type: ${reviewType}) using the open-code-review-delegate criteria.`,
+    isTruncated
+      ? 'The unified diff below was truncated due to size. Inspect remaining changed files directly with git --no-pager diff --no-ext-diff --no-textconv --no-color only if needed.'
+      : 'The full unified diff is provided below. Do not re-run git diff unless you need surrounding file context.',
     'Do not modify files. Focus on bugs, security issues, data loss risks, performance concerns, and concrete behavior changes.',
     'Discard likely false positives and trivial style nits.',
     '',
@@ -100,6 +119,11 @@ function buildPrompt({ diffBase, headSha, reviewType, preview, ruleGroups }) {
     '',
     '## Resolved Review Rules (from ocr delegate rule)',
     rulesText || '(no rule groups returned)',
+    '',
+    '## Unified Diff',
+    '```diff',
+    embeddedDiff,
+    '```',
     '',
     '## Output Format',
     'Return ONLY valid JSON matching this schema:',
@@ -335,7 +359,19 @@ function main() {
   const ruleJson = JSON.parse(ruleRaw);
   const ruleGroups = Array.isArray(ruleJson.groups) ? ruleJson.groups : [];
 
-  const prompt = buildPrompt({ diffBase, headSha, reviewType, preview, ruleGroups });
+  const diffText = runOrThrow('git', [
+    '-C',
+    prWorkspace,
+    '--no-pager',
+    'diff',
+    '--no-ext-diff',
+    '--no-textconv',
+    '--no-color',
+    '-U3',
+    `${diffBase}..${headSha}`,
+  ]);
+
+  const prompt = buildPrompt({ diffBase, headSha, reviewType, preview, ruleGroups, diffText });
   const review = runReviewerWithRetry({
     reviewBin,
     model: geminiModel,
@@ -358,17 +394,6 @@ function main() {
   }
 
   // Validate finding line numbers against real unified diff hunks
-  const diffText = runOrThrow('git', [
-    '-C',
-    prWorkspace,
-    '--no-pager',
-    'diff',
-    '--no-ext-diff',
-    '--no-textconv',
-    '--no-color',
-    '-U3',
-    `${diffBase}..${headSha}`,
-  ]);
   const diffLines = parseUnifiedDiffHunks(diffText);
   const { inline, summaryOnly } = partitionFindings(review.findings, diffLines);
   const { score: riskScore, label: riskLabel } = computeRiskScore([...inline, ...summaryOnly]);
@@ -409,6 +434,25 @@ function main() {
   });
   upsertSummaryComment(repo, prNumber, existingSummaryId, prBody);
 
+  appendPrivateMetrics({
+    ts: new Date().toISOString(),
+    repo,
+    pr: Number.parseInt(prNumber, 10),
+    sha: headSha,
+    reviewType,
+    riskScore,
+    riskLabel,
+    model: geminiModel || 'default',
+    effort: geminiThinkingLabel,
+    promptTokens: review.stats?.promptTokens ?? null,
+    completionTokens: review.stats?.completionTokens ?? null,
+    totalTokens: review.stats?.totalTokens ?? null,
+    durationSeconds,
+    inlineCount: inline.length,
+    summaryOnlyCount: summaryOnly.length,
+    newCommentsCount: newInline.length,
+  });
+
   if (summaryPath) {
     appendFileSync(
       summaryPath,
@@ -425,9 +469,6 @@ function main() {
         inlineCount: inline.length,
         summaryOnlyCount: summaryOnly.length,
         newCommentsCount: newInline.length,
-        model: geminiModel || 'default',
-        thinkingLevel: geminiThinkingLabel,
-        stats: review.stats,
         summary: review.summary,
       }),
     );
